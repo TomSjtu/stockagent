@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import TYPE_CHECKING
 
 from stockagent.config import LLMConfig
@@ -18,6 +19,7 @@ def run_stock_analysis_agent(
     years: int,
     llm_config: LLMConfig,
     progress_reporter: ProgressReporter,
+    report_date: date,
 ) -> GeneratedReport:
     """Run the stock-analysis graph through the package's lazy-import boundary."""
     from stockagent.agents.orchestrator import (
@@ -29,4 +31,5 @@ def run_stock_analysis_agent(
         years,
         llm_config,
         progress_reporter,
+        report_date,
     )

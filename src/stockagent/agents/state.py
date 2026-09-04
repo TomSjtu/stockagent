@@ -139,6 +139,8 @@ class AnalysisState(TypedDict):
     ticker: str
     # graph.invoke 初始 state 中传入的财年数
     years: int
+    # graph.invoke 初始 state 中传入的报告日期，作为这次运行的「现在」
+    report_date: date
     # industry 节点写入的 IndustryOutput
     industry: NotRequired[IndustryOutput]
     # fundamentals 节点写入的 FundamentalsOutput

@@ -39,6 +39,7 @@ class ReportDeliveryTest(unittest.TestCase):
         state = {
             "ticker": "aapl",
             "years": 2,
+            "report_date": date(2026, 7, 29),
             "industry": IndustryOutput(
                 narrative="行业正文 [industry-1]",
                 evidence=[self._evidence("industry-1", "行业来源", "行业研究院")],
@@ -94,7 +95,7 @@ class ReportDeliveryTest(unittest.TestCase):
             "cited_evidence_ids": ["旧引用不应被读取"],
         }
 
-        delivery = deliver_report(state, report_date=date(2026, 7, 29))
+        delivery = deliver_report(state)
 
         self.assertTrue(
             delivery.markdown.startswith(
@@ -163,6 +164,7 @@ class ReportDeliveryTest(unittest.TestCase):
 
         for name in [
             "ticker",
+            "report_date",
             "industry",
             "fundamentals",
             "valuation",
@@ -177,17 +179,13 @@ class ReportDeliveryTest(unittest.TestCase):
                     AgentOutputError,
                     f"analysis graph result is missing {name}",
                 ):
-                    deliver_report(incomplete_state, report_date=date(2026, 7, 29))
-
-    def test_deliver_report_uses_current_date_by_default(self) -> None:
-        delivery = deliver_report(self._complete_state())
-
-        self.assertIn(f"报告日期：{date.today().isoformat()}", delivery.markdown)
+                    deliver_report(incomplete_state)
 
     def _complete_state(self) -> dict[str, object]:
         return {
             "ticker": "AAPL",
             "years": 3,
+            "report_date": date(2026, 7, 29),
             "industry": IndustryOutput(narrative="行业正文", evidence=[]),
             "fundamentals": FundamentalsOutput(
                 narrative="基本面正文",

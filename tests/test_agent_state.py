@@ -215,7 +215,10 @@ class AgentStateTest(unittest.TestCase):
         self.assertEqual(output.narrative, "行业分析")
 
     def test_analysis_state_only_requires_initial_inputs(self) -> None:
-        self.assertEqual(AnalysisState.__required_keys__, {"ticker", "years"})
+        self.assertEqual(
+            AnalysisState.__required_keys__,
+            {"ticker", "years", "report_date"},
+        )
         self.assertEqual(
             AnalysisState.__optional_keys__,
             {

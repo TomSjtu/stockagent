@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import date
 from time import perf_counter
 from typing import Any, TypedDict, TypeVar
 from warnings import catch_warnings, filterwarnings
@@ -122,9 +123,8 @@ class AnalysisGraphSetup:
                     agent,
                     agent_name="industry_analyst",
                     payload=_agent_payload(
-                        "请分析 "
-                        f"{state['ticker'].upper()} 最近 {state['years']} 个财年的行业趋势、"
-                        "竞争格局、市场地位和主要挑战。"
+                        f"{_analysis_run_context(state)}\n\n"
+                        "请分析最近若干财年的行业趋势、竞争格局、市场地位和主要挑战。"
                     ),
                     output_type=IndustryOutput,
                     progress_reporter=self._progress_reporter,
@@ -149,9 +149,8 @@ class AnalysisGraphSetup:
                     agent,
                     agent_name="fundamentals_analyst",
                     payload=_agent_payload(
-                        "请分析 "
-                        f"{state['ticker'].upper()} 最近 {state['years']} 个财年的盈利能力、"
-                        "现金流、财务健康和成长性。"
+                        f"{_analysis_run_context(state)}\n\n"
+                        "请分析最近若干财年的盈利能力、现金流、财务健康和成长性。"
                     ),
                     output_type=FundamentalsAgentOutput,
                     progress_reporter=self._progress_reporter,
@@ -183,8 +182,8 @@ class AnalysisGraphSetup:
                     agent,
                     agent_name="valuation_analyst",
                     payload=_agent_payload(
-                        "请基于以下结构化上游分析评估 "
-                        f"{state['ticker'].upper()} 最近 {state['years']} 个财年的估值。\n\n"
+                        f"{_analysis_run_context(state)}\n\n"
+                        "请基于以下结构化上游分析评估最近若干财年的估值。\n\n"
                         f"行业分析：\n{state['industry'].model_dump_json(indent=2)}\n\n"
                         f"基本面分析：\n{state['fundamentals'].model_dump_json(indent=2)}"
                     ),
@@ -224,8 +223,8 @@ class AnalysisGraphSetup:
                     agent,
                     agent_name="risk_analyst",
                     payload=_agent_payload(
-                        "请基于以下结构化上游分析评估 "
-                        f"{state['ticker'].upper()} 的财务、运营、行业和估值风险。\n\n"
+                        f"{_analysis_run_context(state)}\n\n"
+                        "请基于以下结构化上游分析评估财务、运营、行业和估值风险。\n\n"
                         f"行业分析：\n{state['industry'].model_dump_json(indent=2)}\n\n"
                         f"基本面分析：\n{state['fundamentals'].model_dump_json(indent=2)}\n\n"
                         f"估值分析：\n{state['valuation'].model_dump_json(indent=2)}"
@@ -261,6 +260,7 @@ class AnalysisGraphSetup:
                         {
                             "role": "user",
                             "content": (
+                                f"{_analysis_run_context(state)}\n\n"
                                 "请只生成摘要和投资建议两个中文 Markdown 正文片段。不要生成整篇"
                                 "报告、一级或二级标题、财务表、数据口径、免责声明或参考来源；这些内容"
                                 "将由报告编排器固定生成。\n\n"
@@ -314,6 +314,17 @@ def _build_structured_model_stream(structured_model: Any) -> Any:
     graph.add_edge(START, "generate")
     graph.add_edge("generate", END)
     return graph.compile()
+
+
+def _analysis_run_context(state: AnalysisState) -> str:
+    """Format the shared run inputs that every analysis stage sees first."""
+    report_date = state.get("report_date")
+    return (
+        f"股票代码：{state['ticker'].upper()}\n"
+        f"财年数：{state['years']}\n"
+        f"报告日期：{report_date.isoformat()}\n"
+        "请以当前报告日期进行分析"
+    )
 
 
 def _agent_payload(content: str) -> dict[str, list[dict[str, str]]]:
@@ -473,13 +484,20 @@ def run_stock_analysis_agent(
     years: int,
     llm_config: LLMConfig,
     progress_reporter: ProgressReporter,
+    report_date: date,
 ) -> GeneratedReport:
     """Run the graph and return a nonempty report with its matched evidence bundle."""
     model = build_model(llm_config)
     workflow = AnalysisGraphSetup(model, progress_reporter).build()
     graph = workflow.compile()
     try:
-        result = graph.invoke({"ticker": ticker, "years": years})
+        result = graph.invoke(
+            {
+                "ticker": ticker,
+                "years": years,
+                "report_date": report_date,
+            }
+        )
     except StockAgentError:
         raise
     except Exception as exc:

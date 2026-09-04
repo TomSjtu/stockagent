@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import unittest
+from datetime import date
 from pathlib import Path
-from unittest.mock import ANY, patch
+from unittest.mock import patch
 
 from stockagent.app import run_stock_analysis
 from stockagent.config import AppConfig, CLIOptions, LLMConfig
@@ -46,6 +47,7 @@ class RunStockAnalysisTest(unittest.TestCase):
             markdown_path=Path("output/FAKE.md"),
             sources_path=Path("output/FAKE.sources.json"),
         )
+        report_date = date(2026, 9, 3)
 
         with (
             patch("stockagent.app.load_app_config", return_value=config),
@@ -58,7 +60,9 @@ class RunStockAnalysisTest(unittest.TestCase):
                 "stockagent.report.writer.write_report_artifacts",
                 return_value=artifacts,
             ) as write_report,
+            patch("stockagent.app.date") as mock_date,
         ):
+            mock_date.today.return_value = report_date
             output_artifacts = run_stock_analysis(options, progress_reporter)
 
         set_identity.assert_called_once_with(config.edgar_identity)
@@ -67,15 +71,20 @@ class RunStockAnalysisTest(unittest.TestCase):
             2,
             config.llm,
             progress_reporter,
+            report_date,
         )
         write_report.assert_called_once_with(
             "fake",
             "# Agent Report\n",
             evidence_bundle=report.evidence_bundle,
             output_dir=options.output_dir,
-            report_date=ANY,
+            report_date=report_date,
         )
         self.assertEqual(output_artifacts, artifacts)
+        self.assertIs(
+            run_agent.call_args.args[4],
+            write_report.call_args.kwargs["report_date"],
+        )
 
     def test_run_stock_analysis_logs_main_stages(self) -> None:
         options = CLIOptions(ticker="fake", years=2)

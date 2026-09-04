@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 import warnings
 from collections.abc import Iterator
+from datetime import date
 from time import sleep
 from typing import Any, cast
 from unittest.mock import patch
@@ -268,6 +269,7 @@ class _WorkflowHarness:
             {
                 "ticker": state["ticker"],
                 "years": state["years"],
+                "report_date": state["report_date"],
             },
             config,
         )
@@ -424,24 +426,96 @@ class AnalysisNodesTest(unittest.TestCase):
             risk_result={},
         )
 
-        result = nodes.industry({"ticker": "aapl", "years": 3})
+        result = nodes.industry(
+            {
+                "ticker": "aapl",
+                "years": 3,
+                "report_date": date(2026, 9, 3),
+            }
+        )
 
         self.assertEqual(result, {"industry": output})
-        self.assertEqual(
-            agents["industry"].payload,
-            {
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": "请分析 AAPL 最近 3 个财年的行业趋势、竞争格局、市场地位和主要挑战。",
-                    }
-                ]
-            },
+        payload = cast(dict[str, list[dict[str, str]]], agents["industry"].payload)
+        content = payload["messages"][0]["content"]
+        self.assertEqual(payload["messages"][0]["role"], "user")
+        self.assertIn("AAPL", content)
+        self.assertIn("2026-09-03", content)
+        self.assertIn(
+            "请分析最近若干财年的行业趋势、竞争格局、市场地位和主要挑战。",
+            content,
         )
         self.assertEqual(
             agents["industry"].stream_mode,
             ["updates", "values", "messages"],
         )
+
+    def test_analysis_stages_include_report_date_in_user_input(self) -> None:
+        report_date = date(2026, 9, 3)
+        nodes, agents, model = self._build_nodes(
+            industry_result={
+                "messages": [],
+                "structured_response": IndustryOutput(
+                    narrative="industry",
+                    evidence=[],
+                ),
+            },
+            fundamentals_result={
+                "messages": [],
+                "structured_response": FundamentalsAgentOutput(
+                    narrative="fundamentals",
+                    concerns=[],
+                ),
+            },
+            valuation_result={
+                "messages": [],
+                "structured_response": ValuationAgentOutput(
+                    narrative="valuation",
+                    market_inputs=MarketInputs(),
+                ),
+            },
+            risk_result={
+                "messages": [],
+                "structured_response": RiskOutput(
+                    narrative="risk",
+                    overall_rating="低",
+                    key_risks=[],
+                    evidence=[],
+                ),
+            },
+            synthesize_result={
+                "summary": "摘要",
+                "investment_recommendation": "投资建议",
+            },
+        )
+        upstream = {
+            "ticker": "aapl",
+            "years": 3,
+            "report_date": report_date,
+            "industry": IndustryOutput(narrative="industry", evidence=[]),
+            "fundamentals": FundamentalsOutput(
+                narrative="fundamentals",
+                concerns=[],
+            ),
+            "valuation": ValuationOutput(narrative="valuation"),
+            "risk": RiskOutput(
+                narrative="risk",
+                overall_rating="低",
+                key_risks=[],
+                evidence=[],
+            ),
+        }
+
+        nodes.industry(upstream)
+        nodes.fundamentals(upstream)
+        nodes.valuation(upstream)
+        nodes.risk(upstream)
+        nodes.synthesize(upstream)
+
+        for agent in agents.values():
+            payload = cast(dict[str, list[dict[str, str]]], agent.payload)
+            self.assertIn("2026-09-03", payload["messages"][0]["content"])
+        synthesize_payload = cast(list[dict[str, str]], model.payload)
+        self.assertIn("2026-09-03", synthesize_payload[0]["content"])
 
     def test_agent_stream_reports_model_output_amount_without_content(self) -> None:
         output = IndustryOutput(narrative="Industry", evidence=[])
@@ -514,7 +588,13 @@ class AnalysisNodesTest(unittest.TestCase):
             ),
         ]
 
-        result = nodes.industry({"ticker": "aapl", "years": 3})
+        result = nodes.industry(
+            {
+                "ticker": "aapl",
+                "years": 3,
+                "report_date": date(2026, 9, 3),
+            }
+        )
 
         self.assertEqual(result, {"industry": output})
         output_events = [
@@ -557,7 +637,13 @@ class AnalysisNodesTest(unittest.TestCase):
             "stockagent.agents.progress._HEARTBEAT_INTERVAL_SECONDS",
             0.005,
         ):
-            result = nodes.industry({"ticker": "aapl", "years": 3})
+            result = nodes.industry(
+                {
+                    "ticker": "aapl",
+                    "years": 3,
+                    "report_date": date(2026, 9, 3),
+                }
+            )
 
         self.assertEqual(result, {"industry": output})
         heartbeat_events = [
@@ -587,7 +673,13 @@ class AnalysisNodesTest(unittest.TestCase):
             ),
             self.assertRaisesRegex(RuntimeError, "stream failed"),
         ):
-            nodes.industry({"ticker": "aapl", "years": 3})
+            nodes.industry(
+                {
+                    "ticker": "aapl",
+                    "years": 3,
+                    "report_date": date(2026, 9, 3),
+                }
+            )
 
         heartbeat_events = [
             event
@@ -654,7 +746,13 @@ class AnalysisNodesTest(unittest.TestCase):
             },
         ]
 
-        result = nodes.industry({"ticker": "aapl", "years": 3})
+        result = nodes.industry(
+            {
+                "ticker": "aapl",
+                "years": 3,
+                "report_date": date(2026, 9, 3),
+            }
+        )
 
         self.assertEqual(result, {"industry": output})
         tool_events = [
@@ -714,7 +812,13 @@ class AnalysisNodesTest(unittest.TestCase):
             {"messages": [], "structured_response": final},
         ]
 
-        result = nodes.industry({"ticker": "aapl", "years": 3})
+        result = nodes.industry(
+            {
+                "ticker": "aapl",
+                "years": 3,
+                "report_date": date(2026, 9, 3),
+            }
+        )
 
         self.assertEqual(result, {"industry": final})
 
@@ -762,7 +866,13 @@ class AnalysisNodesTest(unittest.TestCase):
         ]
 
         with self.assertRaises(AgentOutputError) as raised:
-            nodes.industry({"ticker": "AAPL", "years": 3})
+            nodes.industry(
+                {
+                    "ticker": "AAPL",
+                    "years": 3,
+                    "report_date": date(2026, 9, 3),
+                }
+            )
 
         self.assertEqual(
             str(raised.exception),
@@ -803,7 +913,13 @@ class AnalysisNodesTest(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(AgentOutputError, "missing structured_response"):
-            nodes.industry({"ticker": "AAPL", "years": 3})
+            nodes.industry(
+                {
+                    "ticker": "AAPL",
+                    "years": 3,
+                    "report_date": date(2026, 9, 3),
+                }
+            )
 
     def test_fundamentals_node_fetches_facts_with_analysis_state_context(self) -> None:
         output = FundamentalsAgentOutput(narrative="llm", concerns=[])
@@ -832,7 +948,13 @@ class AnalysisNodesTest(unittest.TestCase):
                 "financial_filings": [],
             },
         ) as apply_facts:
-            result = nodes.fundamentals({"ticker": "aapl", "years": 2})
+            result = nodes.fundamentals(
+                {
+                    "ticker": "aapl",
+                    "years": 2,
+                    "report_date": date(2026, 9, 3),
+                }
+            )
 
         self.assertEqual(
             result,
@@ -878,6 +1000,7 @@ class AnalysisNodesTest(unittest.TestCase):
                 {
                     "ticker": "AAPL",
                     "years": 3,
+                    "report_date": date(2026, 9, 3),
                     "industry": IndustryOutput(narrative="industry", evidence=[]),
                     "fundamentals": FundamentalsOutput(
                         narrative="fundamentals", concerns=[]
@@ -931,6 +1054,7 @@ class AnalysisNodesTest(unittest.TestCase):
                 {
                     "ticker": "AAPL",
                     "years": 3,
+                    "report_date": date(2026, 9, 3),
                     "industry": IndustryOutput(narrative="industry", evidence=[]),
                     "fundamentals": FundamentalsOutput(
                         narrative="fundamentals",
@@ -953,6 +1077,7 @@ class AnalysisNodesTest(unittest.TestCase):
         state = {
             "ticker": "AAPL",
             "years": 3,
+            "report_date": date(2026, 9, 3),
             "industry": IndustryOutput(narrative="industry", evidence=[]),
             "fundamentals": FundamentalsOutput(narrative="fundamentals", concerns=[]),
             "valuation": ValuationOutput(
@@ -1031,6 +1156,7 @@ class AnalysisNodesTest(unittest.TestCase):
                 {
                     "ticker": "AAPL",
                     "years": 3,
+                    "report_date": date(2026, 9, 3),
                     "industry": IndustryOutput(narrative="industry", evidence=[]),
                     "fundamentals": FundamentalsOutput(
                         narrative="fundamentals",
@@ -1091,6 +1217,7 @@ class AnalysisNodesTest(unittest.TestCase):
             {
                 "ticker": "AAPL",
                 "years": 3,
+                "report_date": date(2026, 9, 3),
                 "industry": IndustryOutput(narrative="industry", evidence=[]),
                 "fundamentals": FundamentalsOutput(
                     narrative="fundamentals",
@@ -1146,6 +1273,7 @@ class AnalysisNodesTest(unittest.TestCase):
         state = {
             "ticker": "AAPL",
             "years": 3,
+            "report_date": date(2026, 9, 3),
             "industry": IndustryOutput(narrative="行业上游输出", evidence=[]),
             "fundamentals": FundamentalsOutput(
                 narrative="基本面上游输出",
@@ -1226,7 +1354,13 @@ class AnalysisNodesTest(unittest.TestCase):
                 },
             ),
         ):
-            state = nodes.invoke({"ticker": "AAPL", "years": 3})
+            state = nodes.invoke(
+                {
+                    "ticker": "AAPL",
+                    "years": 3,
+                    "report_date": date(2026, 9, 3),
+                }
+            )
 
         expected_agents = [
             "industry_analyst",
@@ -1255,6 +1389,7 @@ class AnalysisNodesTest(unittest.TestCase):
             {
                 "ticker",
                 "years",
+                "report_date",
                 "industry",
                 "fundamentals",
                 "valuation",
