@@ -45,8 +45,6 @@ def deliver_report(
     risk = _state_output(state, "risk", RiskOutput)
     synthesis = _state_output(state, "synthesis", SynthesisOutput)
     ticker = state.get("ticker")
-    if not isinstance(ticker, str):
-        raise AgentOutputError("analysis graph result is missing ticker")
     report_date = state.get("report_date")
     markdown = ReportComposer().compose(
         ReportContent(
