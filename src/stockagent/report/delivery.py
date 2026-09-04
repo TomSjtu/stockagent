@@ -37,7 +37,6 @@ StateOutputT = TypeVar("StateOutputT", bound=BaseModel)
 
 def deliver_report(
     state: Mapping[str, object],
-    report_date: date | None = None,
 ) -> GeneratedReport:
     """Construct one report and its matched evidence bundle from final graph state."""
     industry = _state_output(state, "industry", IndustryOutput)
@@ -48,10 +47,11 @@ def deliver_report(
     ticker = state.get("ticker")
     if not isinstance(ticker, str):
         raise AgentOutputError("analysis graph result is missing ticker")
+    report_date = state.get("report_date")
     markdown = ReportComposer().compose(
         ReportContent(
             ticker=ticker,
-            report_date=report_date or date.today(),
+            report_date=report_date,
             summary=synthesis.summary,
             industry_analysis=industry.narrative,
             fundamentals_analysis=fundamentals.narrative,

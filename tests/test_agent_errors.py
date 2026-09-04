@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from datetime import date
 from unittest.mock import patch
 
 from langchain_core.messages import AIMessage
@@ -128,6 +129,7 @@ class AgentErrorsTest(unittest.TestCase):
                     3,
                     llm_config,
                     progress_reporter,
+                    date(2026, 9, 3),
                 )
 
         self.assertEqual(context.exception.model, DEFAULT_LLM_MODEL)
@@ -155,6 +157,7 @@ class AgentErrorsTest(unittest.TestCase):
                     3,
                     llm_config,
                     progress_reporter,
+                    date(2026, 9, 3),
                 )
 
     def test_build_openai_model_enables_responses_api_for_native_openai(self) -> None:

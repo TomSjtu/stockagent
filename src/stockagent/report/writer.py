@@ -24,7 +24,7 @@ def write_report_artifacts(
     *,
     evidence_bundle: EvidenceBundle,
     output_dir: Path,
-    report_date: date | None = None,
+    report_date: date,
 ) -> ReportArtifacts:
     """Write a Markdown report and its JSON audit sidecar together."""
     logger = get_logger(__name__)
@@ -32,8 +32,7 @@ def write_report_artifacts(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # 用同一个日期生成 stem，并据此创建 .md 与 .sources.json 路径
-    current_date = report_date or date.today()
-    stem = f"{ticker.upper()}-{current_date.isoformat()}"
+    stem = f"{ticker.upper()}-{report_date.isoformat()}"
     markdown_path = output_dir / f"{stem}.md"
     sources_path = output_dir / f"{stem}.sources.json"
 
@@ -41,7 +40,7 @@ def write_report_artifacts(
     sources_path.write_text(
         serialize_sources(
             ticker=ticker,
-            report_date=current_date,
+            report_date=report_date,
             evidence_bundle=evidence_bundle,
         ),
         encoding="utf-8",

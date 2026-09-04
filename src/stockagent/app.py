@@ -28,19 +28,19 @@ def run_stock_analysis(
 
     set_identity(config.edgar_identity)
     logger.info("加载 LLM 配置完成")
+    report_date = date.today()
     # 调用 Agent 图，取得渲染后的 Markdown 和其 EvidenceBundle
     report = run_stock_analysis_agent(
         options.ticker,
         options.years,
         config.llm,
         progress_reporter,
+        report_date,
     )
-    
-    # 将同一个 date.today() 值传给交付函数，用于两个输出文件的共同名称和 manifest 日期
     return write_report_artifacts(
         options.ticker,
         report.markdown,
         evidence_bundle=report.evidence_bundle,
         output_dir=options.output_dir,
-        report_date=date.today(),
+        report_date=report_date,
     )

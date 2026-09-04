@@ -69,6 +69,7 @@ class OrchestratorRunnerTest(unittest.TestCase):
             {
                 "ticker": "nvda",
                 "years": 3,
+                "report_date": date(2026, 9, 3),
                 "final_report": "旧报告不应被读取",
                 "cited_evidence_ids": ["旧引用不应被读取"],
                 "industry": IndustryOutput(narrative="industry", evidence=[evidence]),
@@ -111,6 +112,7 @@ class OrchestratorRunnerTest(unittest.TestCase):
                 3,
                 self.llm_config,
                 progress_reporter,
+                date(2026, 9, 3),
             )
 
         self.assertIn("# NVDA 研究报告", report.markdown)
@@ -122,7 +124,14 @@ class OrchestratorRunnerTest(unittest.TestCase):
         setup_type.assert_called_once_with("model", progress_reporter)
         self.assertEqual(setup.build_count, 1)
         self.assertEqual(workflow.compile_count, 1)
-        self.assertEqual(graph.initial_state, {"ticker": "nvda", "years": 3})
+        self.assertEqual(
+            graph.initial_state,
+            {
+                "ticker": "nvda",
+                "years": 3,
+                "report_date": date(2026, 9, 3),
+            },
+        )
 
     def test_run_stock_analysis_agent_rejects_missing_synthesis(self) -> None:
         progress_reporter = object()
@@ -130,6 +139,7 @@ class OrchestratorRunnerTest(unittest.TestCase):
             {
                 "ticker": "NVDA",
                 "years": 3,
+                "report_date": date(2026, 9, 3),
                 "industry": IndustryOutput(narrative="industry", evidence=[]),
                 "fundamentals": FundamentalsOutput(
                     narrative="fundamentals",
@@ -160,6 +170,7 @@ class OrchestratorRunnerTest(unittest.TestCase):
                     3,
                     self.llm_config,
                     progress_reporter,
+                    date(2026, 9, 3),
                 )
 
     def test_run_stock_analysis_agent_includes_financial_filings_as_sec_evidence(
@@ -183,6 +194,7 @@ class OrchestratorRunnerTest(unittest.TestCase):
             {
                 "ticker": "nvda",
                 "years": 3,
+                "report_date": date(2026, 9, 3),
                 "final_report": "旧报告不应被读取",
                 "cited_evidence_ids": ["旧引用不应被读取"],
                 "industry": IndustryOutput(narrative="industry", evidence=[]),
@@ -224,6 +236,7 @@ class OrchestratorRunnerTest(unittest.TestCase):
                 3,
                 self.llm_config,
                 progress_reporter,
+                date(2026, 9, 3),
             )
 
         self.assertEqual(report.evidence_bundle.cited_evidence_ids, ["sec-2024"])

@@ -134,8 +134,14 @@ class AnalysisGraphTest(unittest.TestCase):
                 ("synthesize", "__end__"),
             },
         )
-        result = graph.invoke({"ticker": "AAPL", "years": 3})
-        delivery = deliver_report(result, report_date=date(2026, 7, 29))
+        result = graph.invoke(
+            {
+                "ticker": "AAPL",
+                "years": 3,
+                "report_date": date(2026, 7, 29),
+            }
+        )
+        delivery = deliver_report(result)
 
         self.assertEqual(result["ticker"], "AAPL")
         self.assertEqual(result["years"], 3)
@@ -149,21 +155,35 @@ class AnalysisGraphTest(unittest.TestCase):
             result["synthesis"].summary,
             "AAPL industry; 3 years fundamentals",
         )
-        self.assertEqual(observed_inputs["industry"], {"ticker", "years"})
-        self.assertEqual(observed_inputs["fundamentals"], {"ticker", "years"})
+        self.assertEqual(
+            observed_inputs["industry"],
+            {"ticker", "years", "report_date"},
+        )
+        self.assertEqual(
+            observed_inputs["fundamentals"],
+            {"ticker", "years", "report_date"},
+        )
         self.assertEqual(
             observed_inputs["valuation"],
-            {"ticker", "years", "industry", "fundamentals"},
+            {"ticker", "years", "report_date", "industry", "fundamentals"},
         )
         self.assertEqual(
             observed_inputs["risk"],
-            {"ticker", "years", "industry", "fundamentals", "valuation"},
+            {
+                "ticker",
+                "years",
+                "report_date",
+                "industry",
+                "fundamentals",
+                "valuation",
+            },
         )
         self.assertEqual(
             observed_inputs["synthesize"],
             {
                 "ticker",
                 "years",
+                "report_date",
                 "industry",
                 "fundamentals",
                 "valuation",
@@ -176,6 +196,7 @@ class AnalysisGraphTest(unittest.TestCase):
             {
                 "ticker",
                 "years",
+                "report_date",
                 "industry",
                 "fundamentals",
                 "valuation",
@@ -244,7 +265,13 @@ class AnalysisGraphTest(unittest.TestCase):
         )
 
         graph = workflow.compile()
-        graph.invoke({"ticker": "AAPL", "years": 3})
+        graph.invoke(
+            {
+                "ticker": "AAPL",
+                "years": 3,
+                "report_date": date(2026, 7, 29),
+            }
+        )
 
         self.assertEqual(len(valuation_inputs), 1)
         self.assertTrue({"industry", "fundamentals"}.issubset(valuation_inputs[0]))
@@ -386,7 +413,13 @@ class ReportCompositionFlowTest(unittest.TestCase):
         ):
             workflow = AnalysisGraphSetup(model, progress_reporter).build()
             graph = workflow.compile()
-            result = graph.invoke({"ticker": "aapl", "years": 2})
+            result = graph.invoke(
+                {
+                    "ticker": "aapl",
+                    "years": 2,
+                    "report_date": date(2026, 7, 29),
+                }
+            )
 
         delivery = deliver_report(result)
         markdown = delivery.markdown
@@ -518,7 +551,13 @@ class ReportCompositionFlowTest(unittest.TestCase):
         ):
             workflow = AnalysisGraphSetup(model, FakeProgressReporter()).build()
             graph = workflow.compile()
-            result = graph.invoke({"ticker": "aapl", "years": 2})
+            result = graph.invoke(
+                {
+                    "ticker": "aapl",
+                    "years": 2,
+                    "report_date": date(2026, 7, 29),
+                }
+            )
 
         delivery = deliver_report(result)
         markdown = delivery.markdown
