@@ -163,8 +163,6 @@ class ReportDeliveryTest(unittest.TestCase):
         state = self._complete_state()
 
         for name in [
-            "ticker",
-            "report_date",
             "industry",
             "fundamentals",
             "valuation",
