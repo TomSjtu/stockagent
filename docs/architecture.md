@@ -30,7 +30,7 @@ StockAgent 是一个面向美股的命令行研究报告生成器。一次运行
   LangGraph StateGraph
        START ─┬─> industry ────────┐
               └─> fundamentals ────┴─> valuation -> risk -> synthesize -> END
-                         |                |            |    +-> 摘要与投资建议叙事片段
+                         |                |            |    +-> 摘要与结构化投资结论
                          |                |            +-> Tavily 搜索
                          |                +-> Tavily 搜索 + 确定性估值工具（供叙事使用）
                          +-> EDGAR + 确定性基本面工具（供叙事使用）
@@ -93,7 +93,7 @@ StockAgent 是一个面向美股的命令行研究报告生成器。一次运行
 9. 基本面和估值 Agent 保留财务工具供各自叙事使用；工具通过 `fundamentals/analysis.py` 读取 EDGAR 数据，再由工具内 adapter 将年度基本面转换为兼容 JSON。该分析服务负责记录取数、LRU 缓存、连续财年窗口校验、年度基本面构造和 trailing 估值；EDGAR Provider 为匹配的年度记录附加可空 `SecFilingReference`，缺失 filing 元数据只记录 warning，不阻断财务记录。
 10. 每个分析节点从最后一份完整状态快照校验 LLM 侧的局部 typed output，再由编排层用 State 中的 `ticker`、`years` 直接调用 `build_fundamentals_facts()` 或 `build_valuation_facts()`；两个 facts interface 都消费强类型年度基本面窗口，估值调用还传入 LLM 在 `market_inputs` 中声明的 `price` 与 `market_cap`。编排层把 LLM output 与确定性投影构造成完整 State 模型。工具返回文本和原始 JSON 均不进入 `AnalysisState`。
 11. 工具失败的 `updates` 会立即产生可见的失败事件，但不会中断流；流结束后，编排层仍按原有语义扫描完整状态快照中的 LangChain messages，并以同一错误类型阻止无效输出进入下游。
-12. 风险节点消费前三项 typed output；汇总节点消费四项 output，只调用一次结构化模型生成 `SynthesisOutput` 中的摘要与投资建议两个叙事片段，并以同样的消息增量机制上报生成进度。完整报告排版、证据聚合和引用渲染都不在该节点内发生。
+12. 风险节点消费前三项 typed output；汇总节点消费四项 output，只调用一次结构化模型生成 `SynthesisOutput` 中的摘要与投资结论，并以同样的消息增量机制上报生成进度。投资结论包含五档评级、至少一组假设/证伪和解释正文；完整报告排版、证据聚合和引用渲染都不在该节点内发生。
 13. Graph 返回最终 `AnalysisState` 后，`run_stock_analysis_agent()` 在图外调用一次 `report.delivery.deliver_report()`。交付 module 解包四个分析 output 与 `SynthesisOutput`，以 `ReportComposer` 编排完整 Markdown，只聚合一次网页 Evidence 与年度 filing Evidence，再用同一清单渲染引用并构造唯一的 `EvidenceBundle`。引用 ID 直接来自这次渲染，因此“正文脚注 ⊆ 审计证据”由单次构造保证，不依赖两处代码重复算出相同结果。
 14. `run_stock_analysis_agent()` 返回匹配的 Markdown 与 `EvidenceBundle`。应用层调用 `write_report_artifacts()`，写入 `TICKER-YYYY-MM-DD.md` 和 `TICKER-YYYY-MM-DD.sources.json`。
 
@@ -102,7 +102,7 @@ StockAgent 是一个面向美股的命令行研究报告生成器。一次运行
 ### 3.1 确定性与生成式职责分离
 
 - EDGAR 记录归一化在 `data/` 完成；`FinancialRecord`、`AnnualFundamentals` 和指标模型在 `financials/` 定义；取数、缓存、窗口校验和年度基本面构造在 `fundamentals/analysis.py` 完成；财务公式在 `fundamentals/{annual,growth,valuation}.py` 中完成，直接读取 `FinancialRecord`，均可不调用 LLM 测试。
-- LLM 负责搜索策略、叙事说明、来源选择、同行对比、风险判断，以及摘要与投资建议两个叙事片段；它只能为实际采用的外部事实返回结构化证据和内部标记。完整报告由确定性的报告交付层编排。
+- LLM 负责搜索策略、叙事说明、来源选择、同行对比、风险判断，以及摘要与结构化投资结论；它只能为实际采用的外部事实返回结构化证据和内部标记。完整报告由确定性的报告交付层编排，投资建议章节由报告交付层按固定顺序渲染。
 - 基本面与估值都将 LLM schema 和 State 模型分开：`FundamentalsAgentOutput` 只含 `narrative`、`concerns`，`ValuationAgentOutput` 只含估值叙事、所选 evidence 与完整 `market_inputs`；对应的 State 模型再增加确定性字段。
 - `FundamentalsOutput.annual_financials` 和 `financial_filings` 的最终权威来源是编排层按本次 `ticker`、`years` 直接调用的确定性财务分析 module；基本面工具结果只服务于 Agent 叙事，不回流 State。
 - `ValuationOutput` 的 PE/PB/PS 由确定性财务分析 module 使用 `ValuationAgentOutput.market_inputs` 中声明的 `price`、`market_cap` 计算。价格、市值、币种、时点和证据 ID 均以 LLM 的结构化声明为准；估值工具结果不再是报告状态的权威来源。
@@ -150,7 +150,7 @@ build_valuation_facts(ticker, years, price, market_cap) -> _ValuationFacts
 | `fundamentals` | 基本面节点 | 估值、风险、汇总、报告交付层 | `FundamentalsAgentOutput` 的叙事字段加 facts module 直接取得的年度快照与 filing，构造成 `FundamentalsOutput` |
 | `valuation` | 估值节点 | 风险、汇总、报告交付层 | `ValuationAgentOutput` 的叙事、`evidence`、`market_inputs` 加 facts module 由同一市场输入计算的 PE/PB/PS，构造成 `ValuationOutput` |
 | `risk` | 风险节点 | 汇总、报告交付层 | `RiskOutput`，含已选网页 `evidence` |
-| `synthesis` | 汇总节点 | 图外的报告交付层 | `SynthesisOutput`，只含 `summary` 与 `investment_recommendation` 两个 Markdown 叙事片段 |
+| `synthesis` | 汇总节点 | 图外的报告交付层 | `SynthesisOutput`，含 `summary` 与 `investment_conclusion`；后者包含五档 `rating`、成对 `theses` 和 `commentary` |
 
 所有结构化 Agent 都配置 `ToolStrategy(OutputType, handle_errors=False)`。流式解析器发现失败状态的 `ToolMessage` 时会立即上报失败事件，但不会提前中断 Agent；流结束后，orchestrator 在接受 output 前检查最后一份完整状态快照中的局部 messages。任何工具错误、缺失 `structured_response` 或 LLM 侧 Pydantic 校验失败都会抛出 `AgentOutputError`。随后，基本面和估值节点调用 facts interface，并由完整 State 模型的构造执行最终字段校验；取数层或估值计算失败同样会在无效数据进入 State 前终止 Graph。未知基础设施异常则分类为 `LLMTimeoutError` 或 `LLMResponseError`。
 
@@ -256,7 +256,7 @@ build_valuation_facts(ticker, years, price, market_cap) -> _ValuationFacts
 | --- | --- | --- |
 | `src/stockagent/report/__init__.py` | 报告包标记；当前不导出符号。 | 保持交付模块命名空间。 |
 | `src/stockagent/report/citations.py` | 将 `[industry-1]` 等内部标记按首次出现顺序渲染为全局 Markdown 脚注。 | 符合内部 ID 格式但没有对应证据的标记 warning 后移除；返回实际引用的证据 ID。 |
-| `src/stockagent/report/composer.py` | 从六个叙事片段、财务领域模型提供的年度快照和 filing 编排固定章节的完整 Markdown。 | 由交付 module 调用；保留内部证据标记，供引用渲染器处理。 |
+| `src/stockagent/report/composer.py` | 从摘要、四个分析正文、结构化投资结论、财务领域模型提供的年度快照和 filing 编排固定章节的完整 Markdown。 | 由交付 module 调用；投资建议章节固定渲染评级、编号成对列表和解释正文，并保留内部证据标记供引用渲染器处理。 |
 | `src/stockagent/report/delivery.py` | 定义图外唯一报告交付 interface 与 `GeneratedReport`，从最终 State 单次构造 Markdown 和 `EvidenceBundle`。 | 统一报告编排、证据聚合、年度 filing 投影和引用渲染；由 orchestrator 在 Graph 返回后调用。 |
 | `src/stockagent/report/evidence.py` | 定义 `EvidenceBundle` 与 `sources.json` 序列化契约。 | 记录选取证据、市场输入、实际引用 ID 和年度 filing。 |
 | `src/stockagent/report/writer.py` | 创建目标目录，以 UTF-8 写入 Markdown 和同 stem 的 `.sources.json`。 | 由 `app.py` 调用；接收已渲染内容和证据包，不理解 LLM 或 Graph 拓扑。 |
@@ -267,6 +267,8 @@ build_valuation_facts(ticker, years, price, market_cap) -> _ValuationFacts
 
 | 路径 | 覆盖职责 |
 | --- | --- |
+| `tests/__init__.py` | 根测试包标记，使共享测试工厂在标准 pytest 入口下可导入。 |
+| `tests/factories.py` | 为跨 seam 测试提供合法的结构化投资结论及汇总响应工厂，避免重复维护同一对象形状。 |
 | `tests/test_cli.py` | 参数默认值、输出目录/日志级别、非法年份、入口错误处理、stdout 行为和覆盖完整工作流的单一实时上报器。 |
 | `tests/test_app.py` | 应用层连接配置、进度上报器、Agent 和报告写入器。 |
 | `tests/test_config.py` | 必需环境变量、默认模型、可选 EDGAR identity 与应用配置组装。 |

@@ -56,7 +56,7 @@ class AnalysisNodes:
     valuation: StateNode
     # 调用风险 Agent 并返回 {"risk": RiskOutput} 的节点
     risk: StateNode
-    # 汇总上游输出并返回摘要与投资建议叙事片段的节点
+    # 汇总上游输出并返回摘要与结构化投资结论的节点
     synthesize: StateNode
 
 
@@ -243,7 +243,7 @@ class AnalysisGraphSetup:
         return risk
 
     def _build_synthesize_node(self) -> StateNode:
-        """Build a node that generates summary and recommendation fragments."""
+        """Build a node that generates a summary and investment conclusion."""
         # OpenAI-compatible endpoints may ignore response_format=json_schema and
         # return plain text. Tool calling is already required by the analysis agents.
         structured_model = self._model.with_structured_output(
@@ -261,9 +261,13 @@ class AnalysisGraphSetup:
                             "role": "user",
                             "content": (
                                 f"{_analysis_run_context(state)}\n\n"
-                                "请只生成摘要和投资建议两个中文 Markdown 正文片段。不要生成整篇"
-                                "报告、一级或二级标题、财务表、数据口径、免责声明或参考来源；这些内容"
-                                "将由报告编排器固定生成。\n\n"
+                                "请只生成摘要正文和一份结构化投资结论。投资结论的 rating 字段只能"
+                                "使用“强力卖出、卖出、持有、买入、强力买入”之一；theses 字段"
+                                "至少返回一组一一对应的 assumption（假设）与 falsifier（证伪）；"
+                                "commentary 字段保留解释正文。投资评级、假设、证伪和解释正文都"
+                                "必须走结构化字段，不要自行写出“投资建议”章节标题。\n\n"
+                                "不要生成整篇报告、一级或二级标题、财务表、数据口径、免责声明或"
+                                "参考来源；这些内容将由报告编排器固定生成。\n\n"
                                 "引用规则：可以复用上游正文已有的内部证据标记，例如 [industry-1]、"
                                 "[valuation-1]、[risk-1] 和 [sec-2024]；不得自行发明或改写 URL、"
                                 "标题或证据 ID。\n\n"
@@ -474,7 +478,7 @@ def _extract_synthesis_output(response: object) -> SynthesisOutput:
             "synthesize returned an invalid structured response"
         ) from exc
 
-    if not output.summary.strip() or not output.investment_recommendation.strip():
+    if not output.summary.strip():
         raise AgentOutputError("synthesize returned an empty structured response")
     return output
 

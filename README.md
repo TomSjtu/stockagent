@@ -113,7 +113,7 @@ stockagent.cli:main
 - `fundamentals_analyst` 使用 EDGAR 财务数据和确定性指标工具生成基本面叙事；编排层随后通过 facts interface 补入年度财务快照和 10-K 元数据。
 - `valuation_analyst` 会结合 `web_search` 声明报告采用的市场输入，并调用 `compute_valuation_metrics()` 辅助叙事；编排层使用其结构化输出中的价格和市值直接计算 trailing PE / PB / PS，确保比率与 `sources.json` 的市场输入一致。
 - `risk_analyst` 会综合前序结构化分析并补充近期公司风险信息。
-- 汇总节点生成摘要与投资建议并保留内部来源标记；Graph 返回后，报告交付层将有效标记渲染为脚注。符合内部 ID 格式但没有对应证据的标记只记录 warning 后移除，不会让整份报告失败。
+- 汇总节点生成摘要与结构化投资结论（五档投资评级、成对的假设/证伪和解释正文）并保留内部来源标记；Graph 返回后，报告交付层将有效标记渲染为脚注。符合内部 ID 格式但没有对应证据的标记只记录 warning 后移除，不会让整份报告失败。
 
 ## 项目结构
 

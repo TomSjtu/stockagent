@@ -16,6 +16,7 @@ from stockagent.agents.state import (
 )
 from stockagent.config import DEFAULT_LLM_MODEL, LLMConfig
 from stockagent.financials import SecFilingReference
+from tests.factories import make_investment_conclusion
 
 
 class FakeGraph:
@@ -91,7 +92,7 @@ class OrchestratorRunnerTest(unittest.TestCase):
                 ),
                 "synthesis": SynthesisOutput(
                     summary="行业结论 [industry-1]",
-                    investment_recommendation="保持观察",
+                    investment_conclusion=make_investment_conclusion("保持观察"),
                 ),
             }
         )
@@ -117,7 +118,14 @@ class OrchestratorRunnerTest(unittest.TestCase):
 
         self.assertIn("# NVDA 研究报告", report.markdown)
         self.assertIn("## 摘要\n\n行业结论 [^1]", report.markdown)
-        self.assertIn("## 投资建议\n\n保持观察", report.markdown)
+        self.assertIn(
+            "## 投资建议\n\n"
+            "**投资评级**：持有\n\n"
+            "1. **假设**：经营保持稳定\n"
+            "   **证伪**：经营显著恶化\n\n"
+            "保持观察",
+            report.markdown,
+        )
         self.assertEqual(report.evidence_bundle.evidence, [evidence])
         self.assertEqual(report.evidence_bundle.cited_evidence_ids, ["industry-1"])
         build_model.assert_called_once_with(self.llm_config)
@@ -217,7 +225,7 @@ class OrchestratorRunnerTest(unittest.TestCase):
                 ),
                 "synthesis": SynthesisOutput(
                     summary="年度数据 [sec-2024]",
-                    investment_recommendation="保持观察",
+                    investment_conclusion=make_investment_conclusion("保持观察"),
                 ),
             }
         )

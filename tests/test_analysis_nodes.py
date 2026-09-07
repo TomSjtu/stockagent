@@ -32,6 +32,7 @@ from stockagent.agents.state import (
     ValuationOutput,
 )
 from stockagent.financials import AnnualFinancialSnapshot
+from tests.factories import make_investment_conclusion, make_synthesis_response
 
 
 class FakeAgent:
@@ -320,10 +321,7 @@ class AnalysisNodesTest(unittest.TestCase):
         fundamentals_result: object,
         valuation_result: object,
         risk_result: object,
-        synthesize_result: object = {
-            "summary": "摘要",
-            "investment_recommendation": "投资建议",
-        },
+        synthesize_result: object | None = None,
     ) -> tuple[_WorkflowHarness, dict[str, FakeAgent], FakeModel]:
         agents = {
             "industry": FakeAgent(industry_result),
@@ -331,7 +329,14 @@ class AnalysisNodesTest(unittest.TestCase):
             "valuation": FakeAgent(valuation_result),
             "risk": FakeAgent(risk_result),
         }
-        model = FakeModel(synthesize_result)
+        model = FakeModel(
+            make_synthesis_response(
+                summary="摘要",
+                commentary="投资建议",
+            )
+            if synthesize_result is None
+            else synthesize_result
+        )
         self.progress_reporter = FakeProgressReporter()
 
         with (
@@ -359,10 +364,10 @@ class AnalysisNodesTest(unittest.TestCase):
 
     def test_setup_builds_all_nodes_and_returns_uncompiled_workflow(self) -> None:
         model = FakeModel(
-            {
-                "summary": "摘要",
-                "investment_recommendation": "投资建议",
-            }
+            make_synthesis_response(
+                summary="摘要",
+                commentary="投资建议",
+            )
         )
         progress_reporter = FakeProgressReporter()
         agents = {
@@ -482,10 +487,10 @@ class AnalysisNodesTest(unittest.TestCase):
                     evidence=[],
                 ),
             },
-            synthesize_result={
-                "summary": "摘要",
-                "investment_recommendation": "投资建议",
-            },
+            synthesize_result=make_synthesis_response(
+                summary="摘要",
+                commentary="投资建议",
+            ),
         )
         upstream = {
             "ticker": "aapl",
@@ -1063,16 +1068,18 @@ class AnalysisNodesTest(unittest.TestCase):
                 }
             )
 
-    def test_synthesize_node_returns_narrative_fragments(self) -> None:
+    def test_synthesize_node_returns_summary_and_investment_conclusion(
+        self,
+    ) -> None:
         nodes, _agents, model = self._build_nodes(
             industry_result={},
             fundamentals_result={},
             valuation_result={},
             risk_result={},
-            synthesize_result={
-                "summary": "摘要正文",
-                "investment_recommendation": "投资建议正文",
-            },
+            synthesize_result=make_synthesis_response(
+                summary="摘要正文",
+                commentary="投资建议正文",
+            ),
         )
         state = {
             "ticker": "AAPL",
@@ -1103,7 +1110,7 @@ class AnalysisNodesTest(unittest.TestCase):
             {
                 "synthesis": SynthesisOutput(
                     summary="摘要正文",
-                    investment_recommendation="投资建议正文",
+                    investment_conclusion=make_investment_conclusion("投资建议正文"),
                 )
             },
         )
@@ -1114,10 +1121,10 @@ class AnalysisNodesTest(unittest.TestCase):
         self,
     ) -> None:
         model = WarningSynthesisModel(
-            {
-                "summary": "摘要正文",
-                "investment_recommendation": "投资建议正文",
-            }
+            make_synthesis_response(
+                summary="摘要正文",
+                commentary="投资建议正文",
+            )
         )
         progress_reporter = FakeProgressReporter()
         agents = {
@@ -1178,7 +1185,11 @@ class AnalysisNodesTest(unittest.TestCase):
         self,
     ) -> None:
         first_fragment = '{"summary":"摘要",'
-        second_fragment = '"investment_recommendation":"建议"}'
+        second_fragment = (
+            '"investment_conclusion":{"rating":"持有","theses":'
+            '[{"assumption":"经营保持稳定","falsifier":"经营显著恶化"}],'
+            '"commentary":"建议"}}'
+        )
         model = FakeStreamingSynthesisModel(
             fragments=[first_fragment, second_fragment],
         )
@@ -1238,7 +1249,7 @@ class AnalysisNodesTest(unittest.TestCase):
             {
                 "synthesis": SynthesisOutput(
                     summary="摘要",
-                    investment_recommendation="建议",
+                    investment_conclusion=make_investment_conclusion("建议"),
                 )
             },
         )
@@ -1265,10 +1276,10 @@ class AnalysisNodesTest(unittest.TestCase):
             fundamentals_result={},
             valuation_result={},
             risk_result={},
-            synthesize_result={
-                "summary": "摘要正文",
-                "investment_recommendation": "投资建议正文",
-            },
+            synthesize_result=make_synthesis_response(
+                summary="摘要正文",
+                commentary="投资建议正文",
+            ),
         )
         state = {
             "ticker": "AAPL",

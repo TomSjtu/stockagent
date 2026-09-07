@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import unittest
 from datetime import date
 
@@ -8,6 +9,8 @@ from stockagent.agents.state import (
     Evidence,
     FundamentalsOutput,
     IndustryOutput,
+    InvestmentConclusion,
+    InvestmentThesis,
     MarketInputs,
     RiskOutput,
     SynthesisOutput,
@@ -15,6 +18,7 @@ from stockagent.agents.state import (
 )
 from stockagent.financials import AnnualFinancialSnapshot, SecFilingReference
 from stockagent.report.delivery import deliver_report
+from stockagent.report.evidence import serialize_sources
 
 
 class ReportDeliveryTest(unittest.TestCase):
@@ -83,13 +87,22 @@ class ReportDeliveryTest(unittest.TestCase):
             ),
             "risk": RiskOutput(
                 narrative="风险正文 [risk-1]",
-                overall_rating="中",
+                overall_rating="高",
                 key_risks=["需求波动"],
                 evidence=[self._evidence("risk-1", "风险来源", "风险观察")],
             ),
             "synthesis": SynthesisOutput(
                 summary="摘要正文 [risk-1] [unknown-1]",
-                investment_recommendation="投资建议正文 [industry-1]",
+                investment_conclusion=InvestmentConclusion(
+                    rating="买入",
+                    theses=[
+                        InvestmentThesis(
+                            assumption="估值逻辑成立 [valuation-1]",
+                            falsifier="竞争优势消失 [risk-1] [unknown-2]",
+                        )
+                    ],
+                    commentary="投资建议正文 [industry-1]",
+                ),
             ),
             "final_report": "旧报告不应被读取",
             "cited_evidence_ids": ["旧引用不应被读取"],
@@ -132,7 +145,15 @@ class ReportDeliveryTest(unittest.TestCase):
         self.assertNotIn("[unknown-1]", delivery.markdown)
         self.assertIn("行业正文 [^2]", delivery.markdown)
         self.assertIn("风险正文 [^1]", delivery.markdown)
-        self.assertIn("投资建议正文 [^2]", delivery.markdown)
+        self.assertIn(
+            "## 投资建议\n\n"
+            "**投资评级**：买入\n\n"
+            "1. **假设**：估值逻辑成立 [^4]\n"
+            "   **证伪**：竞争优势消失 [^1] \n\n"
+            "投资建议正文 [^2]",
+            delivery.markdown,
+        )
+        self.assertNotIn("[unknown-2]", delivery.markdown)
         self.assertIn(
             "[^1]: 风险观察｜风险来源｜https://example.test/risk-1",
             delivery.markdown,
@@ -158,6 +179,24 @@ class ReportDeliveryTest(unittest.TestCase):
         self.assertEqual(sec_evidence.publisher, "SEC")
         self.assertEqual(delivery.evidence_bundle.market_inputs, market_inputs)
         self.assertEqual(delivery.evidence_bundle.financial_filings, [filing])
+        sources = json.loads(
+            serialize_sources(
+                ticker="aapl",
+                report_date=date(2026, 7, 29),
+                evidence_bundle=delivery.evidence_bundle,
+            )
+        )
+        self.assertEqual(
+            set(sources),
+            {
+                "ticker",
+                "report_date",
+                "evidence",
+                "cited_evidence_ids",
+                "market_inputs",
+                "financial_filings",
+            },
+        )
 
     def test_deliver_report_rejects_each_missing_required_state_field(self) -> None:
         state = self._complete_state()
@@ -198,7 +237,16 @@ class ReportDeliveryTest(unittest.TestCase):
             ),
             "synthesis": SynthesisOutput(
                 summary="摘要正文",
-                investment_recommendation="投资建议正文",
+                investment_conclusion=InvestmentConclusion(
+                    rating="持有",
+                    theses=[
+                        InvestmentThesis(
+                            assumption="经营保持稳定",
+                            falsifier="经营显著恶化",
+                        )
+                    ],
+                    commentary="投资建议正文",
+                ),
             ),
         }
 

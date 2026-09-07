@@ -4,6 +4,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 
+from stockagent.agents.state import InvestmentConclusion
 from stockagent.financials import (
     AnnualFinancialSnapshot as _AnnualFinancialSnapshot,
 )
@@ -30,8 +31,8 @@ class ReportContent:
     valuation_analysis: str
     # 风险分析 Agent 生成的 Markdown 正文
     risk_assessment: str
-    # 汇总模型生成的投资建议 Markdown 正文
-    investment_recommendation: str
+    # 汇总模型生成、由报告编排器统一排版的投资结论
+    investment_conclusion: InvestmentConclusion
     # 请求范围内按财年提供的确定性财务事实
     annual_financials: Sequence[_AnnualFinancialSnapshot]
     # 用于生成年度 SEC 证据标记的 filing 元数据
@@ -47,6 +48,9 @@ class ReportComposer:
             content.annual_financials,
             content.financial_filings,
         )
+        investment_advice = self._render_investment_conclusion(
+            content.investment_conclusion
+        )
         # 固定报告章节
         sections = [
             f"# {content.ticker.upper()} 研究报告\n\n报告日期：{content.report_date.isoformat()}",
@@ -56,7 +60,7 @@ class ReportComposer:
             self._section("基本面分析", content.fundamentals_analysis),
             self._section("估值分析", content.valuation_analysis),
             self._section("风险评估", content.risk_assessment),
-            self._section("投资建议", content.investment_recommendation),
+            self._section("投资建议", investment_advice),
             self._section(
                 "数据口径",
                 "财务数据覆盖请求的完整财年 10-K/10-K/A，未纳入最新 10-Q 与 TTM；"
@@ -66,6 +70,21 @@ class ReportComposer:
         ]
         return "\n\n".join(sections) + "\n"
 
+    @staticmethod
+    def _render_investment_conclusion(
+        conclusion: InvestmentConclusion,
+    ) -> str:
+        lines = [f"**投资评级**：{conclusion.rating}", ""]
+        for index, thesis in enumerate(conclusion.theses, start=1):
+            lines.extend(
+                [
+                    f"{index}. **假设**：{thesis.assumption}",
+                    f"   **证伪**：{thesis.falsifier}",
+                ]
+            )
+        lines.extend(["", conclusion.commentary])
+        return "\n".join(lines)
+
     def _render_financial_snapshot(
         self,
         annual_financials: Sequence[_AnnualFinancialSnapshot],
@@ -74,15 +93,19 @@ class ReportComposer:
         # 输入顺序不构成交付契约，始终按财年升序展示
         snapshots = sorted(annual_financials, key=lambda snapshot: snapshot.fiscal_year)
         # filing 仅用于生成 SEC 内部证据标记；实际脚注由后续引用渲染负责
-        filings_by_year = {
-            filing.fiscal_year: filing for filing in financial_filings
-        }
+        filings_by_year = {filing.fiscal_year: filing for filing in financial_filings}
         if not snapshots:
             return "暂无可用年度财务数据。"
 
         table = [
             self._table_row(
-                ["指标", *[self._column_header(snapshot, filings_by_year) for snapshot in snapshots]]
+                [
+                    "指标",
+                    *[
+                        self._column_header(snapshot, filings_by_year)
+                        for snapshot in snapshots
+                    ],
+                ]
             ),
             self._table_row(["---", *["---" for _snapshot in snapshots]]),
         ]
@@ -118,9 +141,7 @@ class ReportComposer:
         ]
         if unavailable_years:
             years = "、".join(str(year) for year in unavailable_years)
-            table.append(
-                f"> 数据质量提示：{years} 财年的 10-K 链接暂不可用。"
-            )
+            table.append(f"> 数据质量提示：{years} 财年的 10-K 链接暂不可用。")
         return "\n".join(table)
 
     @staticmethod

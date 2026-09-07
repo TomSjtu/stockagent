@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from datetime import date
 
+from stockagent.agents.state import InvestmentConclusion, InvestmentThesis
 from stockagent.financials import AnnualFinancialSnapshot, SecFilingReference
 from stockagent.report.composer import (
     ReportComposer,
@@ -21,7 +22,20 @@ class ReportComposerTest(unittest.TestCase):
                 fundamentals_analysis="基本面正文 [sec-2022]",
                 valuation_analysis="估值正文 [valuation-1]",
                 risk_assessment="风险正文 [risk-1]",
-                investment_recommendation="投资建议正文 [recommendation-1]",
+                investment_conclusion=InvestmentConclusion(
+                    rating="买入",
+                    theses=[
+                        InvestmentThesis(
+                            assumption="需求保持增长 [industry-1]",
+                            falsifier="季度收入连续下滑 [risk-1]",
+                        ),
+                        InvestmentThesis(
+                            assumption="估值会随盈利增长逐步消化",
+                            falsifier="估值扩张且盈利预期持续下降",
+                        ),
+                    ],
+                    commentary="解释正文即使与评级冲突也保留 [recommendation-1]",
+                ),
                 annual_financials=[
                     AnnualFinancialSnapshot(
                         fiscal_year=2024,
@@ -84,9 +98,20 @@ class ReportComposerTest(unittest.TestCase):
         self.assertIn("基本面正文 [sec-2022]", markdown)
         self.assertIn("估值正文 [valuation-1]", markdown)
         self.assertIn("风险正文 [risk-1]", markdown)
-        self.assertIn("投资建议正文 [recommendation-1]", markdown)
+        self.assertIn(
+            "## 投资建议\n\n"
+            "**投资评级**：买入\n\n"
+            "1. **假设**：需求保持增长 [industry-1]\n"
+            "   **证伪**：季度收入连续下滑 [risk-1]\n"
+            "2. **假设**：估值会随盈利增长逐步消化\n"
+            "   **证伪**：估值扩张且盈利预期持续下降\n\n"
+            "解释正文即使与评级冲突也保留 [recommendation-1]",
+            markdown,
+        )
 
-    def test_compose_keeps_report_available_when_values_or_filing_are_missing(self) -> None:
+    def test_compose_keeps_report_available_when_values_or_filing_are_missing(
+        self,
+    ) -> None:
         markdown = ReportComposer().compose(
             ReportContent(
                 ticker="msft",
@@ -96,7 +121,16 @@ class ReportComposerTest(unittest.TestCase):
                 fundamentals_analysis="基本面",
                 valuation_analysis="估值",
                 risk_assessment="风险",
-                investment_recommendation="建议",
+                investment_conclusion=InvestmentConclusion(
+                    rating="持有",
+                    theses=[
+                        InvestmentThesis(
+                            assumption="经营保持稳定",
+                            falsifier="经营显著恶化",
+                        )
+                    ],
+                    commentary="建议",
+                ),
                 annual_financials=[AnnualFinancialSnapshot(fiscal_year=2024)],
                 financial_filings=[],
             )
