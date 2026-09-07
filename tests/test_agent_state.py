@@ -10,6 +10,8 @@ from stockagent.agents.state import (
     FundamentalsAgentOutput,
     FundamentalsOutput,
     IndustryOutput,
+    InvestmentConclusion,
+    InvestmentThesis,
     MarketInputs,
     RiskOutput,
     SynthesisOutput,
@@ -30,7 +32,16 @@ class AgentStateTest(unittest.TestCase):
         valuation = ValuationOutput(narrative="估值分析")
         synthesis = SynthesisOutput(
             summary="摘要",
-            investment_recommendation="投资建议",
+            investment_conclusion=InvestmentConclusion(
+                rating="持有",
+                theses=[
+                    InvestmentThesis(
+                        assumption="需求保持稳定",
+                        falsifier="需求持续萎缩",
+                    )
+                ],
+                commentary="投资建议",
+            ),
         )
 
         self.assertEqual(
@@ -48,8 +59,97 @@ class AgentStateTest(unittest.TestCase):
         self.assertIsNone(valuation.ps_ratio)
         self.assertEqual(
             set(type(synthesis).model_fields),
-            {"summary", "investment_recommendation"},
+            {"summary", "investment_conclusion"},
         )
+
+    def test_synthesis_output_accepts_each_investment_rating_with_one_thesis(
+        self,
+    ) -> None:
+        for rating in ["强力卖出", "卖出", "持有", "买入", "强力买入"]:
+            with self.subTest(rating=rating):
+                output = SynthesisOutput.model_validate(
+                    {
+                        "summary": "摘要",
+                        "investment_conclusion": {
+                            "rating": rating,
+                            "theses": [
+                                {
+                                    "assumption": "盈利能力保持稳定",
+                                    "falsifier": "毛利率持续显著下降",
+                                }
+                            ],
+                            "commentary": "解释正文",
+                        },
+                    }
+                )
+
+                self.assertEqual(output.investment_conclusion.rating, rating)
+                self.assertEqual(len(output.investment_conclusion.theses), 1)
+
+    def test_synthesis_output_rejects_an_unknown_investment_rating(self) -> None:
+        with self.assertRaises(ValidationError):
+            SynthesisOutput.model_validate(
+                {
+                    "summary": "摘要",
+                    "investment_conclusion": {
+                        "rating": "增持",
+                        "theses": [
+                            {
+                                "assumption": "盈利能力保持稳定",
+                                "falsifier": "毛利率持续显著下降",
+                            }
+                        ],
+                        "commentary": "解释正文",
+                    },
+                }
+            )
+
+    def test_synthesis_output_requires_an_investment_conclusion(self) -> None:
+        with self.assertRaises(ValidationError):
+            SynthesisOutput.model_validate({"summary": "摘要"})
+
+    def test_synthesis_output_requires_a_rating_and_paired_thesis_fields(
+        self,
+    ) -> None:
+        invalid_conclusions = [
+            {
+                "theses": [
+                    {
+                        "assumption": "盈利能力保持稳定",
+                        "falsifier": "毛利率持续显著下降",
+                    }
+                ],
+                "commentary": "解释正文",
+            },
+            {
+                "rating": "持有",
+                "theses": [{"assumption": "盈利能力保持稳定"}],
+                "commentary": "解释正文",
+            },
+        ]
+
+        for investment_conclusion in invalid_conclusions:
+            with self.subTest(investment_conclusion=investment_conclusion):
+                with self.assertRaises(ValidationError):
+                    SynthesisOutput.model_validate(
+                        {
+                            "summary": "摘要",
+                            "investment_conclusion": investment_conclusion,
+                        }
+                    )
+
+    def test_synthesis_output_requires_at_least_one_thesis(self) -> None:
+        with self.assertRaises(ValidationError):
+            SynthesisOutput.model_validate(
+                {
+                    "summary": "摘要",
+                    "investment_conclusion": {
+                        "rating": "持有",
+                        "theses": [],
+                        "commentary": "解释正文",
+                    },
+                }
+            )
 
     def test_valuation_agent_output_rejects_unknown_market_evidence_id(self) -> None:
         with self.assertRaises(ValidationError):

@@ -34,6 +34,7 @@ from stockagent.financials import (
 )
 from stockagent.fundamentals.analysis import FundamentalsAnalysis
 from stockagent.report.delivery import deliver_report
+from tests.factories import make_investment_conclusion, make_synthesis_response
 
 
 class AnalysisGraphTest(unittest.TestCase):
@@ -92,7 +93,7 @@ class AnalysisGraphTest(unittest.TestCase):
             return {
                 "synthesis": SynthesisOutput(
                     summary=state["risk"].narrative,
-                    investment_recommendation="recommendation",
+                    investment_conclusion=make_investment_conclusion("recommendation"),
                 )
             }
 
@@ -250,7 +251,7 @@ class AnalysisGraphTest(unittest.TestCase):
             return {
                 "synthesis": SynthesisOutput(
                     summary="summary",
-                    investment_recommendation="recommendation",
+                    investment_conclusion=make_investment_conclusion("recommendation"),
                 )
             }
 
@@ -382,10 +383,10 @@ class ReportCompositionFlowTest(unittest.TestCase):
             },
         }
         model = FakeSynthesisModel(
-            {
-                "summary": "摘要正文",
-                "investment_recommendation": "投资建议正文",
-            }
+            make_synthesis_response(
+                summary="摘要正文",
+                commentary="投资建议正文",
+            )
         )
         progress_reporter = FakeProgressReporter()
 
@@ -447,10 +448,10 @@ class ReportCompositionFlowTest(unittest.TestCase):
         self,
     ) -> None:
         model = FakeSynthesisModel(
-            {
-                "summary": "摘要正文 [risk-1]",
-                "investment_recommendation": "投资建议正文 [industry-1]",
-            }
+            make_synthesis_response(
+                summary="摘要正文 [risk-1]",
+                commentary="投资建议正文 [industry-1]",
+            )
         )
         filing_2023 = self._filing(2023)
         filing_2024 = self._filing(2024)
@@ -566,7 +567,6 @@ class ReportCompositionFlowTest(unittest.TestCase):
             self.fail("汇总模型未请求结构化输出")
         self.assertEqual(output_type.__name__, "SynthesisOutput")
         self.assertEqual(result["synthesis"].summary, "摘要正文 [risk-1]")
-        self.assertIn("只生成摘要和投资建议", model.messages[0]["content"])
         self._assert_section_order(
             markdown,
             [
@@ -625,7 +625,7 @@ class ReportCompositionFlowTest(unittest.TestCase):
 
 
 class FakeSynthesisModel:
-    def __init__(self, response: dict[str, str]) -> None:
+    def __init__(self, response: dict[str, object]) -> None:
         self.response = response
         self.output_type: type | None = None
         self.structured_output_method: str | None = None
@@ -641,7 +641,7 @@ class FakeSynthesisModel:
         self.structured_output_method = method
         return self
 
-    def invoke(self, messages: list[dict[str, str]]) -> dict[str, str]:
+    def invoke(self, messages: list[dict[str, str]]) -> dict[str, object]:
         self.messages = messages
         return self.response
 

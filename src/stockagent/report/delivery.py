@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
-from typing import TypeVar
+from typing import TypeVar, cast
 
 from pydantic import BaseModel
 
@@ -44,8 +44,8 @@ def deliver_report(
     valuation = _state_output(state, "valuation", ValuationOutput)
     risk = _state_output(state, "risk", RiskOutput)
     synthesis = _state_output(state, "synthesis", SynthesisOutput)
-    ticker = state.get("ticker")
-    report_date = state.get("report_date")
+    ticker = cast(str, state.get("ticker"))
+    report_date = cast(date, state.get("report_date"))
     markdown = ReportComposer().compose(
         ReportContent(
             ticker=ticker,
@@ -55,7 +55,7 @@ def deliver_report(
             fundamentals_analysis=fundamentals.narrative,
             valuation_analysis=valuation.narrative,
             risk_assessment=risk.narrative,
-            investment_recommendation=synthesis.investment_recommendation,
+            investment_conclusion=synthesis.investment_conclusion,
             annual_financials=fundamentals.annual_financials,
             financial_filings=fundamentals.financial_filings,
         )
