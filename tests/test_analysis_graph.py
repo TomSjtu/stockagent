@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
 from unittest.mock import patch
 
 from langgraph.graph import StateGraph
@@ -33,6 +33,7 @@ from stockagent.financials import (
     SecFilingReference,
 )
 from stockagent.fundamentals.analysis import FundamentalsAnalysis
+from stockagent.market import ConsensusEstimate, MarketQuoteSnapshot
 from stockagent.report.delivery import deliver_report
 from tests.factories import make_investment_conclusion, make_synthesis_response
 
@@ -363,13 +364,8 @@ class ReportCompositionFlowTest(unittest.TestCase):
             "valuation": {
                 "messages": [],
                 "structured_response": ValuationAgentOutput(
-                    narrative="估值正文",
+                    narrative="估值正文 [market-1]",
                     evidence=[],
-                    market_inputs=MarketInputs(
-                        price=40.0,
-                        market_cap=200_000_000.0,
-                        currency="USD",
-                    ),
                 ),
             },
             "risk": {
@@ -382,6 +378,26 @@ class ReportCompositionFlowTest(unittest.TestCase):
                 ),
             },
         }
+        quote = MarketQuoteSnapshot(
+            ticker="AAPL",
+            source_url="https://finance.yahoo.com/quote/AAPL",
+            price=40.0,
+            market_cap=200_000_000.0,
+            currency="USD",
+            as_of=datetime(2026, 7, 29, 20, 0, tzinfo=timezone.utc),
+            fifty_two_week_low=30.0,
+            fifty_two_week_high=50.0,
+        )
+        consensus = ConsensusEstimate(
+            ticker="AAPL",
+            source_url="https://finance.yahoo.com/quote/AAPL",
+            currency="USD",
+            forward_pe=18.5,
+            target_mean_price=48.0,
+            target_low_price=38.0,
+            target_high_price=55.0,
+            analyst_count=30,
+        )
         model = FakeSynthesisModel(
             make_synthesis_response(
                 summary="摘要正文",
@@ -411,6 +427,14 @@ class ReportCompositionFlowTest(unittest.TestCase):
                 "stockagent.agents.facts._analysis.analyze_fundamentals",
                 return_value=analysis,
             ),
+            patch(
+                "stockagent.agents.facts._market_analysis.fetch_market_quote",
+                return_value=quote,
+            ),
+            patch(
+                "stockagent.agents.facts._market_analysis.fetch_consensus_estimates",
+                return_value=consensus,
+            ),
         ):
             workflow = AnalysisGraphSetup(model, progress_reporter).build()
             graph = workflow.compile()
@@ -428,6 +452,11 @@ class ReportCompositionFlowTest(unittest.TestCase):
         self.assertIn("| 指标 | 2023 [^1] | 2024 [^2] |", markdown)
         self.assertIn("| 收入 | 1,250.0 | 2,000.0 |", markdown)
         self.assertIn("| 毛利率 | 40.0% | 45.0% |", markdown)
+        self.assertIn("## 市场行情与估值快照", markdown)
+        self.assertIn("| 当前股价 | 40.00 USD | Yahoo Finance 确定性行情 [^3] |", markdown)
+        self.assertIn("| 市盈率（PE） | 20.00x | 本地最新完整财年复算 |", markdown)
+        self.assertIn("| Forward PE | 18.50x | 华尔街一致预期参考（Yahoo Finance） [^3] |", markdown)
+        self.assertIn("估值正文 [^3]", markdown)
         self.assertIn(
             "[^1]: SEC 10-K｜截至 2023-12-31｜Filed 2024-02-20｜"
             "https://www.sec.gov/Archives/edgar/data/320193/annual-report-2023.htm",
@@ -438,11 +467,21 @@ class ReportCompositionFlowTest(unittest.TestCase):
             "https://www.sec.gov/Archives/edgar/data/320193/annual-report-2024.htm",
             markdown,
         )
+        self.assertIn(
+            "[^3]: Yahoo Finance｜AAPL 行情快照｜2026-07-29｜"
+            "https://finance.yahoo.com/quote/AAPL",
+            markdown,
+        )
+        self.assertEqual(
+            delivery.evidence_bundle.cited_evidence_ids,
+            ["sec-2023", "sec-2024", "market-1"],
+        )
         self.assertEqual(result["valuation"].pe_ratio, 20.0)
         self.assertEqual(result["valuation"].pb_ratio, 0.4)
         self.assertEqual(result["valuation"].ps_ratio, 0.1)
         self.assertEqual(result["valuation"].market_inputs.price, 40.0)
         self.assertEqual(result["valuation"].market_inputs.market_cap, 200_000_000.0)
+        self.assertEqual(result["valuation"].market_inputs.evidence_id, "market-1")
 
     def test_graph_composes_complete_report_and_renders_citations_in_reading_order(
         self,
@@ -503,7 +542,6 @@ class ReportCompositionFlowTest(unittest.TestCase):
                     evidence=[
                         self._evidence("valuation-1", "估值来源", "valuation_analyst")
                     ],
-                    market_inputs=MarketInputs(),
                 ),
             },
             "risk": {
@@ -544,6 +582,8 @@ class ReportCompositionFlowTest(unittest.TestCase):
             patch(
                 "stockagent.agents.orchestrator.build_valuation_facts",
                 return_value={
+                    "market_inputs": MarketInputs(),
+                    "market_evidence": None,
                     "pe_ratio": 20.0,
                     "pb_ratio": 3.0,
                     "ps_ratio": 5.0,

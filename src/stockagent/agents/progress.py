@@ -129,8 +129,15 @@ class ModelGenerationProgress(
 _STAGE_DISPLAY_NAMES = {
     ("industry_analyst", "web_search"): "搜索市场与行业信息",
     ("fundamentals_analyst", "get_fundamentals_analysis"): "获取并分析公司基本面",
-    ("valuation_analyst", "web_search"): "搜索股价、市值与同行估值信息",
+    ("valuation_analyst", "get_market_quote"): "获取实时行情与市值数据",
     ("valuation_analyst", "compute_valuation_metrics"): "计算估值指标",
+    ("valuation_analyst", "get_peer_valuation_metrics"): "获取同行估值对比数据",
+    ("valuation_analyst", "get_price_volume_summary"): "计算量价趋势与历史波动率",
+    ("valuation_analyst", "get_consensus_estimates"): "获取华尔街一致预期",
+    ("valuation_analyst", "web_search"): "搜索同行与市场估值观点",
+    ("risk_analyst", "get_price_volume_summary"): "计算量价回撤与历史波动率",
+    ("risk_analyst", "get_target_options_sentiment"): "获取目标公司期权尾部风险与隐含波动",
+    ("risk_analyst", "get_market_options_sentiment"): "获取大盘期权情绪与系统性波动（SPY/QQQ）",
     ("risk_analyst", "web_search"): "搜索近期公司风险信息",
 }
 

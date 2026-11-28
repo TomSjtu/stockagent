@@ -178,6 +178,10 @@ class AnalysisGraphSetup:
 
         def valuation(state: AnalysisState) -> dict[str, ValuationOutput]:
             def run() -> dict[str, ValuationOutput]:
+                facts = build_valuation_facts(
+                    state["ticker"],
+                    state["years"],
+                )
                 output = _invoke_structured_agent(
                     agent,
                     agent_name="valuation_analyst",
@@ -190,17 +194,10 @@ class AnalysisGraphSetup:
                     output_type=ValuationAgentOutput,
                     progress_reporter=self._progress_reporter,
                 )
-                facts = build_valuation_facts(
-                    state["ticker"],
-                    state["years"],
-                    price=output.market_inputs.price,
-                    market_cap=output.market_inputs.market_cap,
-                )
                 return {
                     "valuation": ValuationOutput(
                         narrative=output.narrative,
                         evidence=output.evidence,
-                        market_inputs=output.market_inputs,
                         **facts,
                     )
                 }
@@ -269,7 +266,7 @@ class AnalysisGraphSetup:
                                 "不要生成整篇报告、一级或二级标题、财务表、数据口径、免责声明或"
                                 "参考来源；这些内容将由报告编排器固定生成。\n\n"
                                 "引用规则：可以复用上游正文已有的内部证据标记，例如 [industry-1]、"
-                                "[valuation-1]、[risk-1] 和 [sec-2024]；不得自行发明或改写 URL、"
+                                "[valuation-1]、[risk-1]、[market-1] 和 [sec-2024]；不得自行发明或改写 URL、"
                                 "标题或证据 ID。\n\n"
                                 f"行业分析：\n{state['industry'].model_dump_json(indent=2)}\n\n"
                                 f"基本面分析：\n{state['fundamentals'].model_dump_json(indent=2)}\n\n"

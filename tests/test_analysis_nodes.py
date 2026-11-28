@@ -22,6 +22,7 @@ from langgraph.graph import StateGraph
 from stockagent.agents.errors import AgentOutputError
 from stockagent.agents.orchestrator import AnalysisGraphSetup
 from stockagent.agents.state import (
+    Evidence,
     FundamentalsAgentOutput,
     FundamentalsOutput,
     IndustryOutput,
@@ -31,6 +32,7 @@ from stockagent.agents.state import (
     ValuationAgentOutput,
     ValuationOutput,
 )
+from stockagent.data.errors import NoDataError
 from stockagent.financials import AnnualFinancialSnapshot
 from tests.factories import make_investment_conclusion, make_synthesis_response
 
@@ -179,7 +181,6 @@ def _valid_agent_result(name: str) -> dict[str, object]:
     elif name == "valuation":
         output = ValuationAgentOutput(
             narrative="valuation",
-            market_inputs=MarketInputs(),
         )
     elif name == "risk":
         output = RiskOutput(
@@ -304,6 +305,8 @@ class AnalysisNodesTest(unittest.TestCase):
         valuation_facts = patch(
             "stockagent.agents.orchestrator.build_valuation_facts",
             return_value={
+                "market_inputs": MarketInputs(),
+                "market_evidence": None,
                 "pe_ratio": None,
                 "pb_ratio": None,
                 "ps_ratio": None,
@@ -475,7 +478,6 @@ class AnalysisNodesTest(unittest.TestCase):
                 "messages": [],
                 "structured_response": ValuationAgentOutput(
                     narrative="valuation",
-                    market_inputs=MarketInputs(),
                 ),
             },
             risk_result={
@@ -974,16 +976,23 @@ class AnalysisNodesTest(unittest.TestCase):
         )
         apply_facts.assert_called_once_with("aapl", 2)
 
-    def test_valuation_node_builds_facts_from_declared_market_inputs(self) -> None:
-        output = ValuationAgentOutput(
-            narrative="llm",
-            market_inputs=MarketInputs(
-                price=40.0,
-                market_cap=200.0,
-                currency="USD",
-            ),
+    def test_valuation_node_builds_facts_from_deterministic_market_data(self) -> None:
+        output = ValuationAgentOutput(narrative="llm")
+        market_inputs = MarketInputs(
+            price=40.0,
+            market_cap=200.0,
+            currency="USD",
+            evidence_id="market-1",
         )
-        nodes, _agents, _model = self._build_nodes(
+        market_evidence = Evidence(
+            id="market-1",
+            kind="market_data",
+            title="AAPL 行情快照",
+            url="https://finance.yahoo.com/quote/AAPL",
+            publisher="Yahoo Finance",
+            source_agent="valuation_analyst",
+        )
+        nodes, agents, _model = self._build_nodes(
             industry_result={},
             fundamentals_result={},
             valuation_result={
@@ -992,10 +1001,31 @@ class AnalysisNodesTest(unittest.TestCase):
             },
             risk_result={},
         )
+        agents["valuation"].updates = [
+            {
+                "model": {
+                    "messages": [
+                        AIMessage(
+                            content="",
+                            tool_calls=[
+                                {
+                                    "name": "get_market_quote",
+                                    "args": {"ticker": "AAPL"},
+                                    "id": "tool-1",
+                                    "type": "tool_call",
+                                }
+                            ],
+                        )
+                    ]
+                }
+            }
+        ]
 
         with patch(
             "stockagent.agents.orchestrator.build_valuation_facts",
             return_value={
+                "market_inputs": market_inputs,
+                "market_evidence": market_evidence,
                 "pe_ratio": 20.0,
                 "pb_ratio": 4.0,
                 "ps_ratio": 2.0,
@@ -1018,46 +1048,43 @@ class AnalysisNodesTest(unittest.TestCase):
             {
                 "valuation": ValuationOutput(
                     narrative="llm",
-                    market_inputs=MarketInputs(
-                        price=40.0,
-                        market_cap=200.0,
-                        currency="USD",
-                    ),
+                    market_inputs=market_inputs,
+                    market_evidence=market_evidence,
                     pe_ratio=20.0,
                     pb_ratio=4.0,
                     ps_ratio=2.0,
                 )
             },
         )
-        build_facts.assert_called_once_with(
-            "AAPL",
-            3,
-            price=40.0,
-            market_cap=200.0,
+        build_facts.assert_called_once_with("AAPL", 3)
+        self.assertIn(
+            ("tool_started", "valuation_analyst", "获取实时行情与市值数据"),
+            self.progress_reporter.events,
         )
 
-    def test_valuation_node_wraps_unknown_market_evidence_id(self) -> None:
-        nodes, _agents, _model = self._build_nodes(
+    def test_valuation_node_fails_fast_before_invoking_agent_on_market_error(
+        self,
+    ) -> None:
+        nodes, agents, _model = self._build_nodes(
             industry_result={},
             fundamentals_result={},
             valuation_result={
                 "messages": [],
-                "structured_response": {
-                    "narrative": "llm",
-                    "evidence": [],
-                    "market_inputs": {"evidence_id": "valuation-1"},
-                },
+                "structured_response": ValuationAgentOutput(narrative="llm"),
             },
             risk_result={},
         )
 
-        with self.assertRaisesRegex(
-            AgentOutputError,
-            "valuation_analyst.*invalid structured_response",
+        with (
+            patch(
+                "stockagent.agents.orchestrator.build_valuation_facts",
+                side_effect=NoDataError("INVALID", "yahoo", "no quote"),
+            ),
+            self.assertRaises(NoDataError),
         ):
             nodes.valuation(
                 {
-                    "ticker": "AAPL",
+                    "ticker": "INVALID",
                     "years": 3,
                     "report_date": date(2026, 9, 3),
                     "industry": IndustryOutput(narrative="industry", evidence=[]),
@@ -1067,6 +1094,8 @@ class AnalysisNodesTest(unittest.TestCase):
                     ),
                 }
             )
+
+        self.assertIsNone(agents["valuation"].payload)
 
     def test_synthesize_node_returns_summary_and_investment_conclusion(
         self,
@@ -1331,11 +1360,6 @@ class AnalysisNodesTest(unittest.TestCase):
                 "messages": [],
                 "structured_response": ValuationAgentOutput(
                     narrative="valuation",
-                    market_inputs=MarketInputs(
-                        price=40.0,
-                        market_cap=200.0,
-                        currency="USD",
-                    ),
                 ),
             },
             risk_result={
@@ -1359,6 +1383,13 @@ class AnalysisNodesTest(unittest.TestCase):
             patch(
                 "stockagent.agents.orchestrator.build_valuation_facts",
                 return_value={
+                    "market_inputs": MarketInputs(
+                        price=40.0,
+                        market_cap=200.0,
+                        currency="USD",
+                        evidence_id="market-1",
+                    ),
+                    "market_evidence": None,
                     "pe_ratio": 20.0,
                     "pb_ratio": 4.0,
                     "ps_ratio": 2.0,

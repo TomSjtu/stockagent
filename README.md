@@ -1,6 +1,6 @@
 # stockagent
 
-`stockagent` 是一个面向美股的命令行股票分析工具。当前默认流程使用 LangGraph 显式编排多个分析 Agent，结合 SEC EDGAR 财务数据、Tavily 搜索结果和 LLM，生成带可追溯来源的中文 Markdown 股票研究报告。
+`stockagent` 是一个面向美股的命令行股票分析工具。当前默认流程使用 LangGraph 显式编排多个分析 Agent，结合 SEC EDGAR 财务数据、Yahoo Finance 确定性行情与市场数据、Tavily 搜索结果和 LLM，生成带可追溯来源的中文 Markdown 股票研究报告。
 
 > 生成内容仅用于研究和学习，不构成投资建议。
 
@@ -8,10 +8,11 @@
 
 - 拉取 SEC EDGAR 年度财务数据，并标准化为项目内部的财务记录。
 - 计算盈利能力、现金流、财务健康度、成长性等基本面指标。
-- 基于最新财年数据和外部市场输入，确定性计算 trailing PE / PB / PS。
-- 通过 LangGraph DAG 编排行、基本面、估值、风险四类分析 Agent。
-- 使用 Tavily 补充行业趋势、公司动态和市场信息。
-- 为实际采用的网页信息生成 Markdown 脚注，并为年度财务数据关联具体 SEC 年度 filing 主文档。
+- 从 Yahoo Finance 获取确定性股价、市值、币种与交易时点，并结合最新完整财年数据确定性复算 trailing PE / PB / PS。
+- 补充同行批量估值对比、纯 Python 日 K 线量价/回撤/波动率统计、华尔街一致预期参考，以及目标标的与大盘基准（`SPY` / `QQQ`）的双期限（当周与 30 天近月，剔除当日 0DTE 合约）期权情绪摘要。
+- 通过 LangGraph DAG 编排行业、基本面、估值、风险四类分析 Agent。
+- 使用 Tavily 补充行业趋势、市场估值观点与近期公司风险信息。
+- 为实际采用的网页信息、Yahoo Finance 确定性行情快照与年度 SEC filing 主文档生成统一的 Markdown 全局脚注。
 - 输出同名 Markdown 报告和 `sources.json` 审计附属文件，并在 CLI 运行过程中打印关键阶段日志。
 
 ## 环境要求
@@ -90,7 +91,7 @@ output/AAPL-YYYY-MM-DD.md
 output/AAPL-YYYY-MM-DD.sources.json
 ```
 
-Markdown 中实际引用的网页和 SEC filing 会在文末“参考来源”中按首次出现顺序生成全局脚注；同一来源在多处使用时只保留一个脚注。`sources.json` 则保存本次运行全部选取的证据、实际引用 ID、用于估值计算的价格/市值输入及年度 10-K filing 元数据。它不归档原始网页全文。
+Markdown 中实际引用的网页、Yahoo Finance 行情快照和 SEC filing 会在文末“参考来源”中按首次出现顺序生成全局脚注；同一来源在多处使用时只保留一个脚注。`sources.json` 则保存本次运行全部选取的证据（含 `web`、`market_data`、`sec_filing`）、实际引用 ID、用于估值计算的确定性价格/市值输入及年度 10-K filing 元数据。它不归档原始网页全文。
 
 同一 ticker 在同一天重复运行会覆盖该日期的两份产物。CLI 通过日志输出生成路径。
 
@@ -111,8 +112,8 @@ stockagent.cli:main
 
 - `industry_analyst` 使用 `web_search` 做行业和近期信息收集。
 - `fundamentals_analyst` 使用 EDGAR 财务数据和确定性指标工具生成基本面叙事；编排层随后通过 facts interface 补入年度财务快照和 10-K 元数据。
-- `valuation_analyst` 会结合 `web_search` 声明报告采用的市场输入，并调用 `compute_valuation_metrics()` 辅助叙事；编排层使用其结构化输出中的价格和市值直接计算 trailing PE / PB / PS，确保比率与 `sources.json` 的市场输入一致。
-- `risk_analyst` 会综合前序结构化分析并补充近期公司风险信息。
+- `valuation_analyst` 节点在调用模型前先通过 facts interface 拉取并缓存 Yahoo Finance 确定性行情与可选一致预期，并计算本地 FY trailing PE / PB / PS 与「市场行情与估值快照」简表；估值 Agent 随后结合 `get_market_quote`、`compute_valuation_metrics`（默认读取同一份确定性行情缓存）、`get_peer_valuation_metrics`、`get_price_volume_summary`、`get_consensus_estimates` 与 `web_search` 完成估值、同行对比与市场预期叙事。
+- `risk_analyst` 会综合前序结构化分析，调用 `get_price_volume_summary`、`get_target_options_sentiment` 与 `get_market_options_sentiment` 评估历史回撤、波动率与期权隐含情绪，并通过 `web_search` 补充近期公司特定风险。
 - 汇总节点生成摘要与结构化投资结论（五档投资评级、成对的假设/证伪和解释正文）并保留内部来源标记；Graph 返回后，报告交付层将有效标记渲染为脚注。符合内部 ID 格式但没有对应证据的标记只记录 warning 后移除，不会让整份报告失败。
 
 ## 项目结构
@@ -124,11 +125,15 @@ src/stockagent/
   config.py              # .env、LLM、Tavily 和 EDGAR 运行配置
   agents/
     orchestrator.py      # LangGraph 拓扑、节点执行和报告交付调用
-    facts.py             # 确定性财务事实到 Agent State 的投影
+    facts.py             # 确定性财务与行情事实到 Agent State 的投影
     llm.py               # LLM provider 校验和客户端构建
     *_agent.py           # 行业、基本面、估值和风险 Agent
-  tools/                 # Agent 可调用工具
-  data/providers/        # EDGAR 数据提供方
+  tools/                 # Agent 可调用工具（搜索、财务、Yahoo 行情与市场数据）
+  data/providers/        # EDGAR 财务与 Yahoo Finance 行情数据提供方
+  market/
+    models.py            # 行情、同行估值、日线量价、一致预期与期权情绪模型
+    metrics.py           # 无 I/O 纯函数：量价统计、历史波动率与期权情绪聚合
+    analysis.py          # Yahoo 行情与扩展市场数据取数、缓存与摘要编排
   fundamentals/
     analysis.py          # EDGAR 取数、缓存、财年校验和指标编排
     annual.py            # 逐年独立公式：盈利、现金流、健康度
@@ -151,5 +156,5 @@ uv run pytest -q
 
 - 当前仅支持 `openai:` provider 的模型构建。
 - 网页引用是尽力而为：未标记来源的 LLM 叙事仍可能出现；已选取且被引用的来源会在 Markdown 和 `sources.json` 中保持一致。
-- 估值链路已经有 PE / PB / PS 的确定性计算，但市场输入仍来自非结构化搜索结果；价格、市值、币种和日期可能缺失或并非同一时点。
-- 财务数据仅覆盖最近可得年度 10-K，未纳入最新 10-Q 与 TTM；当前会确定性渲染年度财务快照表，但不提供 DCF、EV/EBITDA、可比公司表或确定性估值表。
+- 确定性行情、同行估值、量价波动、华尔街一致预期与期权情绪依赖 Yahoo Finance 公共接口，可能受上游限流或字段结构变动影响；其中同行倍数与一致预期为 Yahoo 参考口径（与本地 FY 估值区分展示），无期权标的或缺失期限会自动降级。
+- 财务数据当前仅覆盖美股 SEC EDGAR 最近可得年度 10-K/10-K/A，未纳入最新 10-Q 与 TTM，也暂未接入港股/A 股财务报表；报告会确定性渲染「财务数据快照」与「市场行情与估值快照」简表，但不提供本地 DCF 模型或本地复算的 EV/EBITDA。

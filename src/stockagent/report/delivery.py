@@ -58,6 +58,8 @@ def deliver_report(
             investment_conclusion=synthesis.investment_conclusion,
             annual_financials=fundamentals.annual_financials,
             financial_filings=fundamentals.financial_filings,
+            market_inputs=valuation.market_inputs,
+            market_valuation_summary=valuation.market_summary,
         )
     )
     evidence = _collect_evidence(industry, fundamentals, valuation, risk)
@@ -79,13 +81,21 @@ def _collect_evidence(
     valuation: ValuationOutput,
     risk: RiskOutput,
 ) -> list[Evidence]:
-    """Collect web and filing evidence in the report's stable selection order."""
+    """Collect web, market-data, and filing evidence in stable selection order."""
     return [
         *industry.evidence,
         *valuation.evidence,
         *risk.evidence,
+        *_market_evidence(valuation),
         *[_filing_evidence(filing) for filing in fundamentals.financial_filings],
     ]
+
+
+def _market_evidence(valuation: ValuationOutput) -> list[Evidence]:
+    """Return the deterministic market-data evidence when present."""
+    if valuation.market_evidence is None:
+        return []
+    return [valuation.market_evidence]
 
 
 def _state_output(

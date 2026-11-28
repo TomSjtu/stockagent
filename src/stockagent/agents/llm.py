@@ -32,11 +32,9 @@ def build_openai_model(llm_config: LLMConfig, model_name: str):
         "api_key": llm_config.api_key,
         "base_url": llm_config.base_url or None,
         "timeout": 180,
+        "use_responses_api": True,
     }
-    # base_url 为空或主机名为 *.openai.com 时，在 llm_kwargs 中加入 use_responses_api=True
-    if _is_native_openai_base_url(llm_config.base_url):
-        llm_kwargs["use_responses_api"] = True
-    else:
+    if not _is_native_openai_base_url(llm_config.base_url):
         # Compatible endpoints do not always preserve tool-call indexes across
         # streamed chunks. Fall back to one complete response for tool requests
         # so arguments and call IDs cannot be split into separate calls.
@@ -48,7 +46,7 @@ def build_openai_model(llm_config: LLMConfig, model_name: str):
 
 
 def _is_native_openai_base_url(base_url: str | None) -> bool:
-    """Responses API is only safe on native OpenAI endpoints."""
+    """Return whether base_url points to a native OpenAI endpoint."""
     if not base_url:
         return True
     normalized_base_url = base_url

@@ -181,7 +181,7 @@ class AgentErrorsTest(unittest.TestCase):
         )
         self.assertEqual(model, "chat-openai")
 
-    def test_build_openai_model_disables_responses_api_for_custom_base_url(
+    def test_build_openai_model_enables_responses_api_for_custom_base_url(
         self,
     ) -> None:
         llm_config = LLMConfig(
@@ -200,6 +200,7 @@ class AgentErrorsTest(unittest.TestCase):
             api_key="test-key",
             base_url="https://relay.example.com/v1",
             timeout=180,
+            use_responses_api=True,
             disable_streaming="tool_calling",
         )
         self.assertEqual(model, "chat-openai")

@@ -120,6 +120,29 @@ class CitationRendererTest(unittest.TestCase):
         )
         self.assertNotIn("Filed 2025-02-20｜2025-02-20", result.markdown)
 
+    def test_render_citations_formats_market_data_reference(self) -> None:
+        result = render_citations(
+            "当前股价快照[market-1]。",
+            [
+                Evidence(
+                    id="market-1",
+                    kind="market_data",
+                    title="AAPL 行情快照",
+                    url="https://finance.yahoo.com/quote/AAPL",
+                    publisher="Yahoo Finance",
+                    published_date=date(2026, 11, 28),
+                    source_agent="valuation_analyst",
+                )
+            ],
+        )
+
+        self.assertEqual(result.cited_evidence_ids, ["market-1"])
+        self.assertIn(
+            "[^1]: Yahoo Finance｜AAPL 行情快照｜2026-11-28｜"
+            "https://finance.yahoo.com/quote/AAPL",
+            result.markdown,
+        )
+
     def test_render_citations_preserves_regular_markdown_links(self) -> None:
         markdown = "查看[来源网站](https://example.test)。"
 
