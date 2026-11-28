@@ -4,7 +4,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 
-from stockagent.agents.state import InvestmentConclusion, MarketInputs
+from stockagent.agents.state import (
+    InvestmentConclusion,
+    MarketInputs,
+    MarketValuationSummary,
+)
 from stockagent.financials import (
     AnnualFinancialSnapshot as _AnnualFinancialSnapshot,
 )
@@ -39,6 +43,8 @@ class ReportContent:
     financial_filings: Sequence[SecFilingReference]
     # 用于数据口径章节披露的确定性行情与市值元数据
     market_inputs: MarketInputs | None = None
+    # 可选的市场行情与估值摘要，用于在估值分析前渲染确定性简表
+    market_valuation_summary: MarketValuationSummary | None = None
 
 
 class ReportComposer:
@@ -60,15 +66,31 @@ class ReportComposer:
             self._section("行业分析", content.industry_analysis),
             self._section("财务数据快照", financial_snapshot),
             self._section("基本面分析", content.fundamentals_analysis),
-            self._section("估值分析", content.valuation_analysis),
-            self._section("风险评估", content.risk_assessment),
-            self._section("投资建议", investment_advice),
-            self._section(
-                "数据口径",
-                self._render_data_methodology(content.market_inputs),
-            ),
-            self._section("免责声明", "本报告仅用于研究和学习，不构成投资建议。"),
         ]
+        if content.market_valuation_summary is not None:
+            sections.append(
+                self._section(
+                    "市场行情与估值快照",
+                    self._render_market_valuation_summary(
+                        content.market_valuation_summary
+                    ),
+                )
+            )
+        sections.extend(
+            [
+                self._section("估值分析", content.valuation_analysis),
+                self._section("风险评估", content.risk_assessment),
+                self._section("投资建议", investment_advice),
+                self._section(
+                    "数据口径",
+                    self._render_data_methodology(content.market_inputs),
+                ),
+                self._section(
+                    "免责声明",
+                    "本报告仅用于研究和学习，不构成投资建议。",
+                ),
+            ]
+        )
         return "\n\n".join(sections) + "\n"
 
     @staticmethod
@@ -144,6 +166,122 @@ class ReportComposer:
             years = "、".join(str(year) for year in unavailable_years)
             table.append(f"> 数据质量提示：{years} 财年的 10-K 链接暂不可用。")
         return "\n".join(table)
+
+    def _render_market_valuation_summary(
+        self,
+        summary: MarketValuationSummary,
+    ) -> str:
+        marker = f" [{summary.evidence_id}]" if summary.evidence_id else ""
+        rows = (
+            (
+                "当前股价",
+                self._format_price(summary.price, summary.currency),
+                f"Yahoo Finance 确定性行情{marker}",
+            ),
+            (
+                "总市值",
+                self._format_market_cap(summary.market_cap, summary.currency),
+                f"Yahoo Finance 确定性行情{marker}",
+            ),
+            (
+                "52 周价格区间",
+                self._format_price_range(
+                    summary.fifty_two_week_low,
+                    summary.fifty_two_week_high,
+                    summary.currency,
+                ),
+                f"Yahoo Finance 行情参考{marker}",
+            ),
+            (
+                "市盈率（PE）",
+                self._format_multiple(summary.pe_ratio),
+                "本地最新完整财年复算",
+            ),
+            (
+                "市净率（PB）",
+                self._format_multiple(summary.pb_ratio),
+                "本地最新完整财年复算",
+            ),
+            (
+                "市销率（PS）",
+                self._format_multiple(summary.ps_ratio),
+                "本地最新完整财年复算",
+            ),
+            (
+                "Forward PE",
+                self._format_multiple(summary.forward_pe),
+                f"华尔街一致预期参考（Yahoo Finance）{marker}",
+            ),
+            (
+                "一致目标价",
+                self._format_target_price(summary),
+                f"华尔街一致预期参考（Yahoo Finance）{marker}",
+            ),
+        )
+        table = [
+            self._table_row(["指标", "数值", "口径说明"]),
+            self._table_row(["---", "---", "---"]),
+            *(self._table_row(row) for row in rows),
+        ]
+        return "\n".join(table)
+
+    @staticmethod
+    def _format_price(value: float | None, currency: str | None) -> str:
+        if value is None:
+            return "—"
+        suffix = f" {currency}" if currency else ""
+        return f"{value:,.2f}{suffix}"
+
+    @staticmethod
+    def _format_market_cap(value: float | None, currency: str | None) -> str:
+        if value is None:
+            return "—"
+        suffix = f" {currency}" if currency else ""
+        return f"{value / 1_000_000:,.1f} 百万{suffix}"
+
+    @staticmethod
+    def _format_price_range(
+        low: float | None,
+        high: float | None,
+        currency: str | None,
+    ) -> str:
+        if low is None or high is None:
+            return "—"
+        suffix = f" {currency}" if currency else ""
+        return f"{low:,.2f} ~ {high:,.2f}{suffix}"
+
+    @staticmethod
+    def _format_multiple(value: float | None) -> str:
+        if value is None:
+            return "—"
+        return f"{value:,.2f}x"
+
+    @staticmethod
+    def _format_target_price(summary: MarketValuationSummary) -> str:
+        suffix = f" {summary.currency}" if summary.currency else ""
+        analyst_note = (
+            f"（{summary.analyst_count} 位分析师）"
+            if summary.analyst_count is not None
+            else ""
+        )
+        has_range = (
+            summary.target_low_price is not None
+            and summary.target_high_price is not None
+        )
+        if summary.target_mean_price is not None and has_range:
+            return (
+                f"{summary.target_mean_price:,.2f}"
+                f"（区间 {summary.target_low_price:,.2f} ~ {summary.target_high_price:,.2f}）"
+                f"{suffix}{analyst_note}"
+            )
+        if summary.target_mean_price is not None:
+            return f"{summary.target_mean_price:,.2f}{suffix}{analyst_note}"
+        if has_range:
+            return (
+                f"{summary.target_low_price:,.2f} ~ {summary.target_high_price:,.2f}"
+                f"{suffix}{analyst_note}"
+            )
+        return "—"
 
     @staticmethod
     def _render_data_methodology(market_inputs: MarketInputs | None) -> str:

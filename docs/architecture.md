@@ -7,9 +7,9 @@
 StockAgent 是一个面向美股的命令行研究报告生成器。一次运行会：
 
 1. 接收股票代码和财年数；
-2. 从 SEC EDGAR 获取并标准化年度财务数据，并从 Yahoo Finance 获取确定性行情快照（股价、市值、币种与交易时点）；
-3. 以纯 Python 计算基本面和估值指标；
-4. 使用 Tavily 搜索行业、市场观点、同行对比和近期风险信息；
+2. 从 SEC EDGAR 获取并标准化年度财务数据，并从 Yahoo Finance 获取确定性行情快照（股价、市值、币种与交易时点）及扩展市场数据（同行估值、日 K 线量价统计、华尔街一致预期与美股期权情绪）；
+3. 以纯 Python 计算基本面、量价/波动率/期权情绪与估值指标；
+4. 使用 Tavily 搜索行业、市场观点、估值催化剂与近期公司风险信息；
 5. 以 LangGraph 编排四个独立的 LLM 分析 Agent；
 6. 生成带网页、Yahoo 行情快照与年度 SEC 10-K 引用的中文 Markdown；
 7. 写入 Markdown 与同名 `sources.json` 审计附属文件。
@@ -31,8 +31,8 @@ StockAgent 是一个面向美股的命令行研究报告生成器。一次运行
        START ─┬─> industry ────────┐
               └─> fundamentals ────┴─> valuation -> risk -> synthesize -> END
                          |                |            |    +-> 摘要与结构化投资结论
-                         |                |            +-> Tavily 搜索
-                         |                +-> Yahoo 行情工具 + 确定性估值工具 + Tavily 搜索（供叙事使用）
+                         |                |            +-> 量价波动与期权情绪工具 + Tavily 搜索
+                         |                +-> Yahoo 行情/同行/量价/一致预期工具 + 确定性估值工具 + Tavily 搜索（供叙事使用）
                          +-> EDGAR + 确定性基本面工具（供叙事使用）
 
   orchestrator.py
@@ -57,13 +57,15 @@ StockAgent 是一个面向美股的命令行研究报告生成器。一次运行
 
 能力适配层（tools）
   web_search() -------------------------------> Tavily API
-  get_market_quote() -------------------------> market/analysis.py -> data/providers/yahoo_market.py -> Yahoo Finance
+  market tools -------------------------------> market/analysis.py -> market/metrics.py（纯函数）
+                                                                  +-> data/providers/yahoo_market.py -> Yahoo Finance
   financial tools -> 兼容 JSON adapter -> fundamentals/analysis.py -> data/providers/edgar.py -> SEC EDGAR
                                        +-> market/analysis.py（默认确定性行情输入）
 
 领域与分析层（financials + market + fundamentals）
-  FinancialRecord / AnnualFundamentals / Metrics 与 MarketQuoteSnapshot 数据模型
-  market/analysis.py：行情取数、ticker 规范化与进程内 LRU 缓存
+  FinancialRecord / AnnualFundamentals / Metrics 与 MarketQuoteSnapshot / PeerValuation / PriceVolumeSummary / ConsensusEstimate / OptionsSentimentSummary 数据模型
+  market/analysis.py：行情、同行、日线量价、一致预期与期权情绪服务及进程内 LRU 缓存
+  market/metrics.py：无 I/O 的纯函数量价统计、历史波动率与期权情绪聚合
   fundamentals/analysis.py：取数、缓存、财年窗口校验、年度基本面聚合
   annual.py + growth.py + valuation.py：无 I/O 的纯函数公式，直读 FinancialRecord
 ```
@@ -79,7 +81,7 @@ StockAgent 是一个面向美股的命令行研究报告生成器。一次运行
 | 工具适配 | `tools/` | 将搜索、确定性行情快照和确定性计算暴露给 Agent；财务工具把年度基本面适配为兼容 JSON 文本 | 业务决策、跨节点状态和内部 Python 领域接口 |
 | 确定性分析服务 | `fundamentals/analysis.py`、`market/analysis.py` | 财务取数、完整财年窗口校验、行情取数、LRU 缓存、构造不可错配的年度基本面窗口和 trailing 估值 | LLM 提示词、HTTP 搜索；它们不是只做公式计算的纯模块 |
 | 数据适配 | `data/` | 把外部数据源转换为带可空 10-K 引用的 `FinancialRecord` 与标准化的 `MarketQuoteSnapshot` | 指标计算和报告生成 |
-| 领域模型与计算 | `financials/`、`market/models.py`、`fundamentals/{annual,growth,valuation}.py` | 财务记录、年度基本面、报告快照、指标 DTO、行情快照模型与直读 `FinancialRecord` 的无副作用公式 | 网络、环境变量、LLM |
+| 领域模型与计算 | `financials/`、`market/{models,metrics}.py`、`fundamentals/{annual,growth,valuation}.py` | 财务记录、年度基本面、报告快照、指标 DTO、行情与扩展市场快照模型、纯函数量价/期权统计以及直读 `FinancialRecord` 的无副作用公式 | 网络、环境变量、LLM |
 | 横切能力 | `config.py`、`errors.py`、`observability.py`、`agents/llm.py` | 配置、错误边界、日志、模型客户端 | 业务流程编排 |
 | 验证 | `tests/` | 镜像生产模块，使用 fake/mocking 验证确定性行为 | 真实 LLM、EDGAR、Tavily、Yahoo Finance 集成测试 |
 
@@ -126,9 +128,9 @@ build_valuation_facts(ticker, years) -> _ValuationFacts
 
 基本面路径调用 `fundamentals.analysis.analyze_fundamentals(ticker, years)`，直接遍历按财年升序排列的 `AnnualFundamentals` 窗口，把每个聚合中的记录和指标投影为 `AnnualFinancialSnapshot`，并收集记录上已有的 filing。完整且连续的财年窗口、财年唯一性、记录与四类指标的财年一致性，以及 filing 与记录的配对都由 `fundamentals/analysis.py`、`AnnualFundamentals` 与取数层构造保证；facts module 不执行平行集合 join，也不重复实现上下文匹配、逐字段类型、重复、断档或错年配对校验。显式数值 `None` 原样传播，单年 filing 缺失也不会丢弃该年财务数据。
 
-估值路径调用 `market.analysis.fetch_market_quote(ticker)` 与 `fundamentals.analysis.analyze_fundamentals(ticker, years)`，将标准化行情快照投影为确定性 `MarketInputs` 与 `Evidence(id="market-1", kind="market_data")`；在行情币种与当前 EDGAR 财报币种（USD）一致或币种缺失时，调用 `fundamentals.analysis.analyze_valuation(annual_fundamentals, price=quote.price, market_cap=quote.market_cap)` 计算 PE/PB/PS；若币种明确不匹配，则对应估值比率返回 `None`，拒绝跨币种盲目相除。
+估值路径调用 `market.analysis.fetch_market_quote(ticker)`、`fundamentals.analysis.analyze_fundamentals(ticker, years)` 以及可降级的 `market.analysis.fetch_consensus_estimates(ticker)`，将标准化行情快照投影为确定性 `MarketInputs`、`Evidence(id="market-1", kind="market_data")` 与用于报告简表渲染的 `MarketValuationSummary`（含股价、市值、52 周区间、本地复算 PE/PB/PS 及仅作市场预期参考的 Forward PE 与一致目标价）；在行情币种与当前 EDGAR 财报币种（USD）一致或币种缺失时，调用 `fundamentals.analysis.analyze_valuation(annual_fundamentals, price=quote.price, market_cap=quote.market_cap)` 计算 PE/PB/PS；若币种明确不匹配，则对应估值比率返回 `None`，拒绝跨币种盲目相除。一致预期不可用时仅记录 warning 并省略目标价参考，不阻断主流程，也不得覆盖本地确定性 FY 估值比率。
 
-工具层位于独立兼容 seam。`tools/market.py` 暴露 `get_market_quote()` 返回确定性行情快照与 Yahoo 参考倍数 JSON；`tools/financials.py` 将内部年度基本面窗口投影为既有 `ticker`、`records`、`profitability`、`cash_flow`、`financial_health`、`growth` JSON 形状，且 `compute_valuation_metrics()` 在未显式传入 `price`/`market_cap` 时默认读取缓存中的确定性行情快照。这些 JSON 形状只存在于 LLM 工具边界，不是仓库内部 Python interface，也不参与 State 构造。
+工具层位于独立兼容 seam。`tools/market.py` 暴露 `get_market_quote()`、`get_peer_valuation_metrics()`（单只同行失效降级不阻断批量）、`get_price_volume_summary()`（仅返回纯函数聚合后的低噪声统计摘要，不向 LLM 传递长 K 线数组）、`get_consensus_estimates()`（与本地 FY 估值严格区分口径）、`get_target_options_sentiment()`（目标公司当周与 30 天近月期权情绪，剔除当日 0DTE 合约，无期权优雅降级为 `available=false`）和 `get_market_options_sentiment()`（大盘基准 `SPY` 与 `QQQ` 的当周与 30 天近月期权情绪，各基准及各期限独立降级）；`tools/financials.py` 将内部年度基本面窗口投影为既有 `ticker`、`records`、`profitability`、`cash_flow`、`financial_health`、`growth` JSON 形状，且 `compute_valuation_metrics()` 在未显式传入 `price`/`market_cap` 时默认读取缓存中的确定性行情快照。这些 JSON 形状只存在于 LLM 工具边界，不是仓库内部 Python interface，也不参与 State 构造。
 
 依赖方向为 `orchestrator.py -> facts.py -> {market/analysis.py, fundamentals/analysis.py} -> data/providers + {market/models, financials, fundamentals/*}`；facts module 使用 `SecFilingReference`、`AnnualFinancialSnapshot`、`MarketInputs` 与 `Evidence` 完成显式投影。它不依赖 LangChain、不调用 LLM、不构建 LangGraph、不读写完整 `AnalysisState`，也不判断 narrative 的语义。orchestrator 保留 LangChain seam：它扫描明确的工具错误并校验 `structured_response`，但不再从消息中查找工具结果 content。
 
@@ -163,7 +165,7 @@ build_valuation_facts(ticker, years) -> _ValuationFacts
 | --- | --- | --- | --- |
 | OpenAI 或兼容端点 | `agents.llm.build_openai_model()` | `LLMConfig` | `ChatOpenAI`；默认全部使用 Responses API，兼容代理在工具调用时关闭流式传输 |
 | SEC EDGAR | `EdgarFinancialsProvider` | ticker、years | 年度 `FinancialRecord` 与可空 filing 引用；财务取数失败包装为 provider 错误，filing 元数据失败仅降级 |
-| Yahoo Finance | `YahooMarketDataProvider` | ticker | 标准化 `MarketQuoteSnapshot`；无有效行情抛 `NoDataError`，限流抛 `ProviderRateLimitError`，解析失败抛 `ProviderResponseError` |
+| Yahoo Finance | `YahooMarketDataProvider` | ticker、同行 tickers | 标准化 `MarketQuoteSnapshot`、`PeerValuation`（单同行失败降级）、日 K 线 `OhlcvBar`、`ConsensusEstimate` 与可空 `OptionsSentimentSummary`（无期权优雅降级为 `None`）；核心行情/日线/一致预期无有效数据抛 `NoDataError`，限流抛 `ProviderRateLimitError`，解析失败抛 `ProviderResponseError` |
 | Tavily | `tools.search.web_search()` | query、topic、时间范围 | 裁剪后的 JSON 搜索结果；Agent 只保存实际采用的结果，缺 API key 抛出配置错误 |
 | 本地文件系统 | `report.writer` | ticker、已渲染 Markdown、`EvidenceBundle`、输出目录 | UTF-8 Markdown 与同名 JSON 审计附属文件 |
 
@@ -214,8 +216,8 @@ build_valuation_facts(ticker, years) -> _ValuationFacts
 | `src/stockagent/agents/llm.py` | 校验 `provider:model`，构建 `ChatOpenAI`，并区分原生 OpenAI 与兼容 base URL。 | 由 `orchestrator.py` 使用；依赖 `LLMConfig`。 |
 | `src/stockagent/agents/industry_agent.py` | 定义行业研究 prompt，构建仅含 `web_search` 的 structured Agent。 | 返回 `IndustryOutput`。 |
 | `src/stockagent/agents/fundamentals_agent.py` | 定义基本面 prompt，构建仅含聚合财务工具的 structured Agent。 | 调用 `get_fundamentals_analysis` 辅助叙事，返回只含叙事与关注点的 `FundamentalsAgentOutput`。 |
-| `src/stockagent/agents/valuation_agent.py` | 定义估值 prompt，构建行情快照、估值计算与网页搜索工具 Agent。 | 返回含叙事与所选网页证据的 `ValuationAgentOutput`；确定性市场输入、行情证据与估值比率由编排层另行注入。 |
-| `src/stockagent/agents/risk_agent.py` | 定义风险 prompt，构建仅含搜索工具的 structured Agent。 | 消费上游 State 后返回 `RiskOutput`。 |
+| `src/stockagent/agents/valuation_agent.py` | 定义估值 prompt，构建行情快照、确定性估值、同行估值、量价统计、一致预期与网页搜索工具 Agent。 | 返回含叙事与所选网页证据的 `ValuationAgentOutput`；确定性市场输入、行情证据、市场估值快照与估值比率由编排层另行注入。 |
+| `src/stockagent/agents/risk_agent.py` | 定义风险 prompt，构建量价回撤/波动率、期权情绪与网页搜索工具 Agent。 | 消费上游 State 后返回 `RiskOutput`。 |
 | `src/stockagent/agents/progress.py` | 定义与呈现无关的 `ProgressReporter` 事件契约，解析 Agent 的工具与模型消息增量，并在拿不到模型增量时驱动耗时心跳。 | 由 orchestrator 消费流时调用；不导入 Rich 或其他终端库，中文阶段名未命中时回退到工具原名。 |
 | `src/stockagent/agents/orchestrator.py` | 核心编排：定义每次运行的 `AnalysisGraphSetup` 组合根、显式 `AnalysisNodes`、返回未编译 workflow 的固定 Graph 拓扑和五个私有节点构造方法；节点流式调用 Agent、校验最后一份完整状态快照、调用 facts interface，runner 在 Graph 返回后调用报告交付 interface。 | setup 只接收已创建模型和共享 reporter，负责 Agent、节点与 workflow 装配；拓扑 builder 不创建 Agent 或编译 Graph；runner 保留模型创建、编译、调用、错误分类和交付职责。 |
 
@@ -225,7 +227,7 @@ build_valuation_facts(ticker, years) -> _ValuationFacts
 | --- | --- | --- |
 | `src/stockagent/tools/__init__.py` | 重新导出允许被 Agent 使用的搜索、行情和财务工具。 | Agent modules 只从此包导入工具，形成清晰工具面。 |
 | `src/stockagent/tools/search.py` | 校验 Tavily key，调用 Tavily，并把原始结果裁剪成标题、URL、摘要、评分和发布日期 JSON。 | 被行业、估值、风险 Agent 调用。 |
-| `src/stockagent/tools/market.py` | 将确定性 `MarketQuoteSnapshot` 序列化为给 LLM 使用的 JSON（含 `[market-1]` 标识与 Yahoo 参考倍数）。 | 被估值 Agent 调用；不直接访问 `yfinance` SDK。 |
+| `src/stockagent/tools/market.py` | 将确定性行情快照、同行批量估值、纯函数量价摘要、华尔街一致预期与美股期权情绪序列化为给 LLM 使用的精简 JSON（含 `[market-1]` 标识与口径提示）。 | 被估值与风险 Agent 调用；不直接访问 `yfinance` SDK，也不向 LLM 暴露原始长 K 线数组。 |
 | `src/stockagent/tools/financials.py` | 将年度基本面窗口适配并序列化为既有 JSON 契约；提供默认读取确定性行情的估值工具与聚合基本面工具。 | 被基本面与估值 Agent 调用；不直接访问 EDGAR/Yahoo SDK，兼容 JSON 不作为内部 Python interface。 |
 
 ### 4.6 `src/stockagent/data/`：外部数据适配
@@ -238,15 +240,16 @@ build_valuation_facts(ticker, years) -> _ValuationFacts
 | `src/stockagent/data/providers/base.py` | 定义 `FinancialsProvider` 与 `MarketDataProvider` Protocol。 | 新数据源实现对应协议后可替换/扩展。 |
 | `src/stockagent/data/providers/edgar.py` | 用 `edgartools.Company` 读取三张年报 DataFrame，按 XBRL concept 优先级映射字段，并为年度记录附加 filing 引用。 | 输出 `FinancialRecord`；是当前唯一生产财务数据提供方。 |
 | `src/stockagent/data/providers/edgar_filings.py` | 隔离 `edgartools` filing API，解析 10-K/10-K/A 元数据并构造 SEC Archive 主文档 URL。 | 由 `edgar.py` 通过可 fake resolver 调用；缺失元数据不会中断财务记录。 |
-| `src/stockagent/data/providers/yahoo_market.py` | 隔离 `yfinance` SDK，支持注入底层 fetcher，完成行情字段清洗、时区归一化与错误映射。 | 输出 `MarketQuoteSnapshot`；是当前生产行情数据提供方。 |
+| `src/stockagent/data/providers/yahoo_market.py` | 隔离 `yfinance` SDK，支持注入行情/日线/评级/期权底层 fetcher，完成字段清洗、时区归一化、单同行与期权优雅降级及错误映射。 | 输出 `MarketQuoteSnapshot`、`PeerValuation`、`OhlcvBar`、`ConsensusEstimate` 与可空 `OptionsSentimentSummary`。 |
 
-### 4.7 `src/stockagent/market/`：确定性行情领域模型与分析服务
+### 4.7 `src/stockagent/market/`：确定性行情领域模型、纯函数指标与分析服务
 
 | 路径 | 作用 | 关系 |
 | --- | --- | --- |
-| `src/stockagent/market/__init__.py` | 导出 `MarketQuoteSnapshot`。 | provider、工具、编排事实层与测试的稳定导入面。 |
-| `src/stockagent/market/models.py` | 定义不可变 `MarketQuoteSnapshot` dataclass。 | Yahoo 行情归一化的终点，包含核心估值字段与可空参考倍数。 |
-| `src/stockagent/market/analysis.py` | 确定性行情服务：规范化 ticker 为大写，通过容量 32 的进程内 LRU 缓存调用 `YahooMarketDataProvider`。 | 被 `agents/facts.py`、`tools/market.py` 与 `tools/financials.py` 共享调用。 |
+| `src/stockagent/market/__init__.py` | 导出行情、同行、日线、量价摘要、一致预期、期权情绪模型与纯函数计算入口。 | provider、工具、编排事实层与测试的稳定导入面。 |
+| `src/stockagent/market/models.py` | 定义不可变 `MarketQuoteSnapshot`、`PeerValuation`、`OhlcvBar`、`PriceVolumeSummary`、`AnalystRatingDistribution`、`ConsensusEstimate`、`OptionContract`、`SelectedOptionExpirations`、`OptionsExpirationSummary` 与 `OptionsSentimentSummary`。 | Yahoo 市场数据归一化与纯函数聚合的领域模型。 |
+| `src/stockagent/market/metrics.py` | 无 I/O 纯函数模块：从日 K 线计算 52 周分位、1M/3M/6M/1Y 涨跌幅与最大回撤、10D/20D/60D 均量与量能比、60D/252D 年化波动率；剔除 0DTE 与周内日度噪音并筛选当周（`weekly`）与约 30 天近月（`monthly_30d`）到期日，聚合 ATM IV 与 Put/Call 比。 | 仅读输入模型、不修改输入、不发起网络或配置读取。 |
+| `src/stockagent/market/analysis.py` | 确定性行情服务：规范化 ticker 为大写，通过容量 32 的进程内 LRU 缓存提供行情、同行、量价摘要、一致预期与期权情绪查询。 | 被 `agents/facts.py`、`tools/market.py` 与 `tools/financials.py` 共享调用。 |
 
 ### 4.8 `src/stockagent/financials/`：财务领域模型
 
@@ -271,7 +274,7 @@ build_valuation_facts(ticker, years) -> _ValuationFacts
 | --- | --- | --- |
 | `src/stockagent/report/__init__.py` | 报告包标记；当前不导出符号。 | 保持交付模块命名空间。 |
 | `src/stockagent/report/citations.py` | 将 `[industry-1]`、`[market-1]`、`[sec-YYYY]` 等内部标记按首次出现顺序渲染为全局 Markdown 脚注。 | 支持 `web`、`market_data` 与 `sec_filing` 三类格式；未知标记 warning 后移除；返回实际引用的证据 ID。 |
-| `src/stockagent/report/composer.py` | 从摘要、四个分析正文、结构化投资结论、财务领域模型提供的年度快照、filing 与市场输入元数据编排固定章节的完整 Markdown。 | 由交付 module 调用；在「数据口径」披露 Yahoo Finance 来源、币种与 `as_of`，并保留内部证据标记供引用渲染器处理。 |
+| `src/stockagent/report/composer.py` | 从摘要、四个分析正文、结构化投资结论、财务领域模型提供的年度快照、filing、可选市场行情与估值快照及市场输入元数据编排固定章节的完整 Markdown。 | 由交付 module 调用；在估值分析前按需渲染「市场行情与估值快照」简表，并在「数据口径」披露 Yahoo Finance 来源、币种与 `as_of`，保留内部证据标记供引用渲染器处理。 |
 | `src/stockagent/report/delivery.py` | 定义图外唯一报告交付 interface 与 `GeneratedReport`，从最终 State 单次构造 Markdown 和 `EvidenceBundle`。 | 统一报告编排、网页/行情/filing 证据聚合和引用渲染；由 orchestrator 在 Graph 返回后调用。 |
 | `src/stockagent/report/evidence.py` | 定义 `EvidenceBundle` 与 `sources.json` 序列化契约。 | 记录选取证据、确定性市场输入、实际引用 ID 和年度 filing。 |
 | `src/stockagent/report/writer.py` | 创建目标目录，以 UTF-8 写入 Markdown 和同 stem 的 `.sources.json`。 | 由 `app.py` 调用；接收已渲染内容和证据包，不理解 LLM 或 Graph 拓扑。 |
@@ -291,6 +294,7 @@ build_valuation_facts(ticker, years) -> _ValuationFacts
 | `tests/fundamentals/test_analysis.py` | ticker/年份校验、连续财年窗口、年度基本面唯一 interface、缓存、无数据错误和最新财年估值选择。 |
 | `tests/test_financial_models.py` | 年度基本面财年一致性与缺失值语义，以及 `FinancialRecord` 的 filing 引用和日期序列化。 |
 | `tests/test_financial_tools.py` | 年度基本面到旧 JSON 契约的 adapter、估值市场输入与缺失原因。 |
+| `tests/test_market_tools.py` | 同行估值批量工具、量价摘要工具（不含长数组）、一致预期口径提示与期权情绪优雅降级序列化。 |
 | `tests/test_search_tool.py` | Tavily 调用参数与裁剪后的搜索接口。 |
 | `tests/test_agent_builders.py` | 四个 Agent builder 的工具集合、工具面一致性不变量、prompt 和 `ToolStrategy` 输出合同。 |
 | `tests/test_agent_state.py` | LLM schema 与 State 模型拆分、确定性字段默认值、证据 ID 唯一性、市场输入证据关联、年度 filing、风险评级和 State 必填/可选字段。 |
@@ -304,9 +308,10 @@ build_valuation_facts(ticker, years) -> _ValuationFacts
 | `tests/data/providers/__init__.py` | `tests.data.providers` 测试包标记。 |
 | `tests/data/providers/test_edgar.py` | XBRL 映射、概念别名/优先级、空值、重复概念、无期间、异常包装和 filing 降级。 |
 | `tests/data/providers/test_edgar_filings.py` | fake filing resolver 的年度匹配、10-K/A 优先、缺失元数据与 SEC Archive URL。 |
-| `tests/data/providers/test_yahoo_market.py` | Yahoo 行情归一化、缺失与非正值清洗、UTC 时区转换、无数据与限流/响应错误包装。 |
+| `tests/data/providers/test_yahoo_market.py` | Yahoo 行情、同行批量降级、日线 K 线、一致预期与期权情绪（0DTE 剔除及无期权降级）归一化与错误包装。 |
 | `tests/market/__init__.py` | `tests.market` 测试包标记。 |
-| `tests/market/test_analysis.py` | 行情服务的 ticker 规范化、进程内 LRU 缓存命中、无数据与 provider 错误传播。 |
+| `tests/market/test_analysis.py` | 行情、同行、量价、一致预期与期权服务的 ticker 规范化、进程内 LRU 缓存与错误传播。 |
+| `tests/market/test_metrics.py` | 纯函数日线量价/回撤/波动率（含停牌缺日、样本不足、零成交量、扁平价格）与期权 ATM IV / Put-Call 比边界测试。 |
 | `tests/fundamentals/__init__.py` | `tests.fundamentals` 测试包标记。 |
 | `tests/fundamentals/test_annual.py` | 自由现金流缺失语义、盈利能力与财务健康比率数值及缺失或零分母传播。 |
 | `tests/fundamentals/test_growth.py` | 同比增长与 CAGR 数值、空输入和异常基数。 |

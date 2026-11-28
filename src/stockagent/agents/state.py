@@ -42,6 +42,31 @@ class MarketInputs(BaseModel):
     evidence_id: str | None = None
 
 
+class MarketValuationSummary(BaseModel):
+    """Deterministic market, local FY valuation, and consensus summary for reports."""
+
+    # 确定性行情股价与市值
+    price: float | None = None
+    market_cap: float | None = None
+    currency: str | None = None
+    as_of: date | datetime | None = None
+    # 52 周价格区间
+    fifty_two_week_low: float | None = None
+    fifty_two_week_high: float | None = None
+    # 本地基于最新完整财年复算的确定性估值倍数
+    pe_ratio: float | None = None
+    pb_ratio: float | None = None
+    ps_ratio: float | None = None
+    # 华尔街一致预期参考口径（仅作市场预期锚点，不覆盖本地 FY 估值）
+    forward_pe: float | None = None
+    target_mean_price: float | None = None
+    target_low_price: float | None = None
+    target_high_price: float | None = None
+    analyst_count: int | None = None
+    # 对应确定性行情证据 ID（通常为 "market-1"）
+    evidence_id: str | None = None
+
+
 class EvidenceOutput(BaseModel):
     """Base contract for agent outputs that select web evidence."""
 
@@ -96,6 +121,8 @@ class ValuationOutput(ValuationAgentOutput):
     market_inputs: MarketInputs = Field(default_factory=MarketInputs)
     # 由编排层通过确定性 facts interface 构造的行情证据；无行情事实时为 None
     market_evidence: Evidence | None = None
+    # 由编排层通过确定性 facts interface 构造的市场行情与估值摘要，供报告编排器渲染简表
+    market_summary: MarketValuationSummary | None = None
     # 确定性财务分析计算的市盈率，无法计算时为 None
     pe_ratio: float | None = None
     # 确定性财务分析计算的市净率，无法计算时为 None
