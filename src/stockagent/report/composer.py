@@ -4,7 +4,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 
-from stockagent.agents.state import InvestmentConclusion
+from stockagent.agents.state import InvestmentConclusion, MarketInputs
 from stockagent.financials import (
     AnnualFinancialSnapshot as _AnnualFinancialSnapshot,
 )
@@ -37,6 +37,8 @@ class ReportContent:
     annual_financials: Sequence[_AnnualFinancialSnapshot]
     # 用于生成年度 SEC 证据标记的 filing 元数据
     financial_filings: Sequence[SecFilingReference]
+    # 用于数据口径章节披露的确定性行情与市值元数据
+    market_inputs: MarketInputs | None = None
 
 
 class ReportComposer:
@@ -63,8 +65,7 @@ class ReportComposer:
             self._section("投资建议", investment_advice),
             self._section(
                 "数据口径",
-                "财务数据覆盖请求的完整财年 10-K/10-K/A，未纳入最新 10-Q 与 TTM；"
-                "金额单位为百万美元。",
+                self._render_data_methodology(content.market_inputs),
             ),
             self._section("免责声明", "本报告仅用于研究和学习，不构成投资建议。"),
         ]
@@ -143,6 +144,30 @@ class ReportComposer:
             years = "、".join(str(year) for year in unavailable_years)
             table.append(f"> 数据质量提示：{years} 财年的 10-K 链接暂不可用。")
         return "\n".join(table)
+
+    @staticmethod
+    def _render_data_methodology(market_inputs: MarketInputs | None) -> str:
+        financials_note = (
+            "财务数据覆盖请求的完整财年 10-K/10-K/A，未纳入最新 10-Q 与 TTM；"
+            "金额单位为百万美元。"
+        )
+        details: list[str] = []
+        if market_inputs is not None:
+            if market_inputs.currency:
+                details.append(f"币种：{market_inputs.currency}")
+            if market_inputs.as_of is not None:
+                details.append(f"行情时点：{market_inputs.as_of.isoformat()}")
+        if details:
+            market_note = (
+                f"行情与市值数据来自 Yahoo Finance（{'，'.join(details)}）；"
+                "本地确定性估值比率（PE/PB/PS）基于最新完整财年财务数据与该确定性行情输入复算。"
+            )
+        else:
+            market_note = (
+                "行情与市值数据来自 Yahoo Finance；"
+                "本地确定性估值比率（PE/PB/PS）基于最新完整财年财务数据与确定性行情输入复算。"
+            )
+        return f"{financials_note}{market_note}"
 
     @staticmethod
     def _section(title: str, body: str) -> str:

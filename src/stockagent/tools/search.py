@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any
-from typing import Literal
+from typing import Any, Literal
 
 from stockagent.errors import ConfigurationError
 

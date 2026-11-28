@@ -50,10 +50,12 @@ class AgentStateTest(unittest.TestCase):
         )
         self.assertEqual(
             set(type(valuation_agent).model_fields),
-            {"narrative", "evidence", "market_inputs"},
+            {"narrative", "evidence"},
         )
         self.assertEqual(fundamentals.annual_financials, [])
         self.assertEqual(fundamentals.financial_filings, [])
+        self.assertEqual(valuation.market_inputs, MarketInputs())
+        self.assertIsNone(valuation.market_evidence)
         self.assertIsNone(valuation.pe_ratio)
         self.assertIsNone(valuation.pb_ratio)
         self.assertIsNone(valuation.ps_ratio)
@@ -151,13 +153,19 @@ class AgentStateTest(unittest.TestCase):
                 }
             )
 
-    def test_valuation_agent_output_rejects_unknown_market_evidence_id(self) -> None:
-        with self.assertRaises(ValidationError):
-            ValuationAgentOutput(
-                narrative="估值分析",
-                evidence=[],
-                market_inputs=MarketInputs(evidence_id="valuation-1"),
-            )
+    def test_evidence_accepts_market_data_kind(self) -> None:
+        evidence = Evidence(
+            id="market-1",
+            kind="market_data",
+            title="AAPL 行情快照",
+            url="https://finance.yahoo.com/quote/AAPL",
+            publisher="Yahoo Finance",
+            published_date="2026-11-28",
+            source_agent="valuation_analyst",
+        )
+
+        self.assertEqual(evidence.kind, "market_data")
+        self.assertEqual(evidence.id, "market-1")
 
     def test_outputs_accept_the_cross_agent_contract(self) -> None:
         industry = IndustryOutput(
@@ -214,7 +222,16 @@ class AgentStateTest(unittest.TestCase):
                 market_cap=4_000_000_000_000.0,
                 currency="USD",
                 as_of="2026-07-20",
-                evidence_id="valuation-1",
+                evidence_id="market-1",
+            ),
+            market_evidence=Evidence(
+                id="market-1",
+                kind="market_data",
+                title="NVDA 行情快照",
+                url="https://finance.yahoo.com/quote/NVDA",
+                publisher="Yahoo Finance",
+                published_date="2026-07-20",
+                source_agent="valuation_analyst",
             ),
         )
         risk = RiskOutput(
@@ -227,7 +244,9 @@ class AgentStateTest(unittest.TestCase):
         self.assertEqual(industry.evidence[0].id, "industry-1")
         self.assertEqual(fundamentals.financial_filings[0].fiscal_year, 2025)
         self.assertEqual(valuation.pe_ratio, 30.0)
-        self.assertEqual(valuation.market_inputs.evidence_id, "valuation-1")
+        self.assertEqual(valuation.market_inputs.evidence_id, "market-1")
+        self.assertIsNotNone(valuation.market_evidence)
+        self.assertEqual(valuation.market_evidence.kind, "market_data")
         self.assertEqual(risk.overall_rating, "中")
 
     def test_risk_output_rejects_an_unknown_rating(self) -> None:

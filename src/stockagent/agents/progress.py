@@ -129,8 +129,9 @@ class ModelGenerationProgress(
 _STAGE_DISPLAY_NAMES = {
     ("industry_analyst", "web_search"): "搜索市场与行业信息",
     ("fundamentals_analyst", "get_fundamentals_analysis"): "获取并分析公司基本面",
-    ("valuation_analyst", "web_search"): "搜索股价、市值与同行估值信息",
+    ("valuation_analyst", "get_market_quote"): "获取实时行情与市值数据",
     ("valuation_analyst", "compute_valuation_metrics"): "计算估值指标",
+    ("valuation_analyst", "web_search"): "搜索同行与市场估值观点",
     ("risk_analyst", "web_search"): "搜索近期公司风险信息",
 }
 
