@@ -20,6 +20,7 @@ from stockagent.agents.valuation_agent import build_valuation_agent
 from stockagent.tools import (
     compute_valuation_metrics,
     get_fundamentals_analysis,
+    get_market_quote,
     web_search,
 )
 
@@ -68,20 +69,23 @@ class AgentBuildersTest(unittest.TestCase):
             forbidden_prompt_terms=("financial_filings",),
         )
 
-    def test_valuation_builder_uses_search_and_valuation_tool(self) -> None:
+    def test_valuation_builder_uses_market_quote_valuation_and_search_tools(self) -> None:
         self._assert_builder_contract(
             module="stockagent.agents.valuation_agent",
             builder=build_valuation_agent,
-            tools=[web_search, compute_valuation_metrics],
+            tools=[get_market_quote, compute_valuation_metrics, web_search],
             output_type=ValuationAgentOutput,
             prompt_terms=(
+                "get_market_quote",
+                "compute_valuation_metrics",
+                "[market-1]",
                 "实际采用",
                 "kind='web'",
                 "[valuation-1]",
-                "market_inputs",
                 "来源优先级",
             ),
             forbidden_prompt_terms=(
+                "market_inputs",
                 "估值字段",
                 "实际传入 compute_valuation_metrics",
             ),

@@ -66,6 +66,14 @@ def _format_reference(evidence: Evidence) -> str:
     if evidence.kind == "sec_filing":
         return "｜".join([evidence.title, evidence.url])
 
+    if evidence.kind == "market_data":
+        publisher = evidence.publisher or urlparse(evidence.url).netloc
+        parts = [publisher, evidence.title]
+        if evidence.published_date is not None:
+            parts.append(evidence.published_date.isoformat())
+        parts.append(evidence.url)
+        return "｜".join(part for part in parts if part)
+
     publisher = evidence.publisher or urlparse(evidence.url).netloc
     parts = [publisher, evidence.title]
     if evidence.published_date is not None:

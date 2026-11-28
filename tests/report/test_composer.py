@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
 
-from stockagent.agents.state import InvestmentConclusion, InvestmentThesis
+from stockagent.agents.state import (
+    InvestmentConclusion,
+    InvestmentThesis,
+    MarketInputs,
+)
 from stockagent.financials import AnnualFinancialSnapshot, SecFilingReference
 from stockagent.report.composer import (
     ReportComposer,
@@ -64,6 +68,13 @@ class ReportComposerTest(unittest.TestCase):
                     self._filing(2024),
                     self._filing(2022),
                 ],
+                market_inputs=MarketInputs(
+                    price=210.5,
+                    market_cap=3_200_000_000_000.0,
+                    currency="USD",
+                    as_of=datetime(2026, 7, 22, 20, 0, tzinfo=timezone.utc),
+                    evidence_id="market-1",
+                ),
             )
         )
 
@@ -89,7 +100,9 @@ class ReportComposerTest(unittest.TestCase):
         self.assertIn("| 毛利率 | 40.0% | 45.0% |", markdown)
         self.assertIn("| 收入同比增速 | — | 20.0% |", markdown)
         self.assertIn(
-            "财务数据覆盖请求的完整财年 10-K/10-K/A，未纳入最新 10-Q 与 TTM；金额单位为百万美元。",
+            "财务数据覆盖请求的完整财年 10-K/10-K/A，未纳入最新 10-Q 与 TTM；金额单位为百万美元。"
+            "行情与市值数据来自 Yahoo Finance（币种：USD，行情时点：2026-07-22T20:00:00+00:00）；"
+            "本地确定性估值比率（PE/PB/PS）基于最新完整财年财务数据与该确定性行情输入复算。",
             markdown,
         )
         self.assertIn("本报告仅用于研究和学习，不构成投资建议。", markdown)
@@ -140,6 +153,11 @@ class ReportComposerTest(unittest.TestCase):
         self.assertEqual(markdown.count("| — |"), 8)
         self.assertIn(
             "> 数据质量提示：2024 财年的 10-K 链接暂不可用。",
+            markdown,
+        )
+        self.assertIn(
+            "行情与市值数据来自 Yahoo Finance；"
+            "本地确定性估值比率（PE/PB/PS）基于最新完整财年财务数据与确定性行情输入复算。",
             markdown,
         )
         self.assertIn("## 免责声明", markdown)

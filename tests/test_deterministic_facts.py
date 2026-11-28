@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
 from unittest.mock import patch
 
 import stockagent.agents.facts as facts
@@ -9,6 +9,7 @@ from stockagent.agents.facts import (
     build_fundamentals_facts,
     build_valuation_facts,
 )
+from stockagent.agents.state import Evidence, MarketInputs
 from stockagent.financials import (
     AnnualFinancialSnapshot,
     AnnualFundamentals,
@@ -20,6 +21,7 @@ from stockagent.financials import (
     SecFilingReference,
 )
 from stockagent.fundamentals.analysis import FundamentalsAnalysis
+from stockagent.market import MarketQuoteSnapshot
 
 
 class DeterministicFactsTest(unittest.TestCase):
@@ -94,7 +96,10 @@ class DeterministicFactsTest(unittest.TestCase):
             ),
         )
 
-        with patch("stockagent.agents.facts._analysis.analyze_fundamentals", return_value=analysis) as analyze:
+        with patch(
+            "stockagent.agents.facts._analysis.analyze_fundamentals",
+            return_value=analysis,
+        ) as analyze:
             result = build_fundamentals_facts("aapl", 2)
 
         analyze.assert_called_once_with("aapl", 2)
@@ -135,7 +140,10 @@ class DeterministicFactsTest(unittest.TestCase):
             FinancialRecord("AAPL", "Apple Inc.", 2024)
         )
 
-        with patch("stockagent.agents.facts._analysis.analyze_fundamentals", return_value=analysis):
+        with patch(
+            "stockagent.agents.facts._analysis.analyze_fundamentals",
+            return_value=analysis,
+        ):
             result = build_fundamentals_facts("AAPL", 1)
 
         self.assertEqual(result["financial_filings"], [])
@@ -155,7 +163,10 @@ class DeterministicFactsTest(unittest.TestCase):
             )
         )
 
-        with patch("stockagent.agents.facts._analysis.analyze_fundamentals", return_value=analysis):
+        with patch(
+            "stockagent.agents.facts._analysis.analyze_fundamentals",
+            return_value=analysis,
+        ):
             result = build_fundamentals_facts("AAPL", 1)
 
         self.assertEqual(result["financial_filings"], [])
@@ -164,7 +175,16 @@ class DeterministicFactsTest(unittest.TestCase):
             [AnnualFinancialSnapshot(fiscal_year=2024, revenue=1_000.0)],
         )
 
-    def test_valuation_computes_metrics_from_declared_market_inputs(self) -> None:
+    def test_valuation_computes_metrics_from_deterministic_market_quote(self) -> None:
+        as_of = datetime(2026, 11, 28, 21, 0, tzinfo=timezone.utc)
+        quote = MarketQuoteSnapshot(
+            ticker="AAPL",
+            source_url="https://finance.yahoo.com/quote/AAPL",
+            price=40.0,
+            market_cap=200.0,
+            currency="USD",
+            as_of=as_of,
+        )
         analysis = self._single_year_fundamentals_analysis(
             FinancialRecord(
                 "AAPL",
@@ -177,18 +197,40 @@ class DeterministicFactsTest(unittest.TestCase):
             )
         )
 
-        with patch("stockagent.agents.facts._analysis.analyze_fundamentals", return_value=analysis) as analyze:
-            result = build_valuation_facts(
-                "aapl",
-                3,
-                price=40.0,
-                market_cap=200.0,
-            )
+        with (
+            patch(
+                "stockagent.agents.facts._market_analysis.fetch_market_quote",
+                return_value=quote,
+            ) as fetch_quote,
+            patch(
+                "stockagent.agents.facts._analysis.analyze_fundamentals",
+                return_value=analysis,
+            ) as analyze,
+        ):
+            result = build_valuation_facts("aapl", 3)
 
+        fetch_quote.assert_called_once_with("aapl")
         analyze.assert_called_once_with("aapl", 3)
         self.assertEqual(
             result,
             {
+                "market_inputs": MarketInputs(
+                    price=40.0,
+                    market_cap=200.0,
+                    currency="USD",
+                    as_of=as_of,
+                    evidence_id="market-1",
+                ),
+                "market_evidence": Evidence(
+                    id="market-1",
+                    kind="market_data",
+                    title="AAPL 行情快照",
+                    url="https://finance.yahoo.com/quote/AAPL",
+                    publisher="Yahoo Finance",
+                    published_date=date(2026, 11, 28),
+                    excerpt=None,
+                    source_agent="valuation_analyst",
+                ),
                 "pe_ratio": 20.0,
                 "pb_ratio": 4.0,
                 "ps_ratio": 2.0,
@@ -196,26 +238,86 @@ class DeterministicFactsTest(unittest.TestCase):
         )
 
     def test_valuation_preserves_unavailable_metrics(self) -> None:
+        quote = MarketQuoteSnapshot(
+            ticker="AAPL",
+            source_url="https://finance.yahoo.com/quote/AAPL",
+            price=40.0,
+            market_cap=None,
+            currency=None,
+            as_of=None,
+        )
         analysis = self._single_year_fundamentals_analysis(
             FinancialRecord("AAPL", "Apple Inc.", 2024)
         )
 
-        with patch("stockagent.agents.facts._analysis.analyze_fundamentals", return_value=analysis):
-            result = build_valuation_facts(
-                "AAPL",
-                1,
-                price=None,
-                market_cap=None,
-            )
+        with (
+            patch(
+                "stockagent.agents.facts._market_analysis.fetch_market_quote",
+                return_value=quote,
+            ),
+            patch(
+                "stockagent.agents.facts._analysis.analyze_fundamentals",
+                return_value=analysis,
+            ),
+        ):
+            result = build_valuation_facts("AAPL", 1)
 
         self.assertEqual(
-            result,
-            {
-                "pe_ratio": None,
-                "pb_ratio": None,
-                "ps_ratio": None,
-            },
+            result["market_inputs"],
+            MarketInputs(
+                price=40.0,
+                market_cap=None,
+                currency=None,
+                as_of=None,
+                evidence_id="market-1",
+            ),
         )
+        self.assertIsNone(result["market_evidence"].published_date)
+        self.assertIsNone(result["pe_ratio"])
+        self.assertIsNone(result["pb_ratio"])
+        self.assertIsNone(result["ps_ratio"])
+
+    def test_valuation_returns_none_ratios_when_currency_mismatches_usd_financials(
+        self,
+    ) -> None:
+        as_of = datetime(2026, 11, 28, 8, 0, tzinfo=timezone.utc)
+        quote = MarketQuoteSnapshot(
+            ticker="0700.HK",
+            source_url="https://finance.yahoo.com/quote/0700.HK",
+            price=400.0,
+            market_cap=3_800_000_000_000.0,
+            currency="HKD",
+            as_of=as_of,
+        )
+        analysis = self._single_year_fundamentals_analysis(
+            FinancialRecord(
+                "0700.HK",
+                "Tencent",
+                2024,
+                revenue=100.0,
+                net_income=20.0,
+                eps_diluted=2.0,
+                shareholders_equity=50.0,
+            )
+        )
+
+        with (
+            patch(
+                "stockagent.agents.facts._market_analysis.fetch_market_quote",
+                return_value=quote,
+            ),
+            patch(
+                "stockagent.agents.facts._analysis.analyze_fundamentals",
+                return_value=analysis,
+            ),
+        ):
+            result = build_valuation_facts("0700.HK", 1)
+
+        self.assertEqual(result["market_inputs"].currency, "HKD")
+        self.assertEqual(result["market_evidence"].id, "market-1")
+        self.assertIsNone(result["pe_ratio"])
+        self.assertIsNone(result["pb_ratio"])
+        self.assertIsNone(result["ps_ratio"])
 
     @staticmethod
     def _single_year_fundamentals_analysis(

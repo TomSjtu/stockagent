@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TypedDict as _TypedDict
 
+from stockagent.agents.state import Evidence as _Evidence
+from stockagent.agents.state import MarketInputs as _MarketInputs
 from stockagent.financials import (
     AnnualFinancialSnapshot as _AnnualFinancialSnapshot,
 )
@@ -9,8 +11,12 @@ from stockagent.financials import (
     SecFilingReference as _SecFilingReference,
 )
 from stockagent.fundamentals import analysis as _analysis
+from stockagent.market import analysis as _market_analysis
 
 __all__ = ["build_fundamentals_facts", "build_valuation_facts"]
+
+_MARKET_EVIDENCE_ID = "market-1"
+_FINANCIALS_CURRENCY = "USD"
 
 
 class _FundamentalsFacts(_TypedDict):
@@ -19,6 +25,8 @@ class _FundamentalsFacts(_TypedDict):
 
 
 class _ValuationFacts(_TypedDict):
+    market_inputs: _MarketInputs
+    market_evidence: _Evidence
     pe_ratio: float | None
     pb_ratio: float | None
     ps_ratio: float | None
@@ -60,18 +68,50 @@ def build_fundamentals_facts(
 def build_valuation_facts(
     ticker: str,
     years: int,
-    price: float | None,
-    market_cap: float | None,
 ) -> _ValuationFacts:
-    """Build report-facing valuation facts from declared market inputs."""
+    """Build report-facing valuation facts from deterministic market and financial data."""
+    quote = _market_analysis.fetch_market_quote(ticker)
     analysis = _analysis.analyze_fundamentals(ticker, years)
-    valuation = _analysis.analyze_valuation(
-        analysis.annual_fundamentals,
-        price=price,
-        market_cap=market_cap,
+
+    market_inputs = _MarketInputs(
+        price=quote.price,
+        market_cap=quote.market_cap,
+        currency=quote.currency,
+        as_of=quote.as_of,
+        evidence_id=_MARKET_EVIDENCE_ID,
     )
+    market_evidence = _Evidence(
+        id=_MARKET_EVIDENCE_ID,
+        kind="market_data",
+        title=f"{quote.ticker} 行情快照",
+        url=quote.source_url,
+        publisher="Yahoo Finance",
+        published_date=quote.as_of.date() if quote.as_of is not None else None,
+        excerpt=None,
+        source_agent="valuation_analyst",
+    )
+
+    if (
+        quote.currency is not None
+        and quote.currency.upper() != _FINANCIALS_CURRENCY
+    ):
+        pe_ratio: float | None = None
+        pb_ratio: float | None = None
+        ps_ratio: float | None = None
+    else:
+        valuation = _analysis.analyze_valuation(
+            analysis.annual_fundamentals,
+            price=quote.price,
+            market_cap=quote.market_cap,
+        )
+        pe_ratio = valuation.pe_ratio
+        pb_ratio = valuation.pb_ratio
+        ps_ratio = valuation.ps_ratio
+
     return {
-        "pe_ratio": valuation.pe_ratio,
-        "pb_ratio": valuation.pb_ratio,
-        "ps_ratio": valuation.ps_ratio,
+        "market_inputs": market_inputs,
+        "market_evidence": market_evidence,
+        "pe_ratio": pe_ratio,
+        "pb_ratio": pb_ratio,
+        "ps_ratio": ps_ratio,
     }

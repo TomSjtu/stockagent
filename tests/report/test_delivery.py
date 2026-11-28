@@ -38,7 +38,16 @@ class ReportDeliveryTest(unittest.TestCase):
             market_cap=3_200_000_000_000.0,
             currency="USD",
             as_of=date(2026, 7, 28),
-            evidence_id="valuation-1",
+            evidence_id="market-1",
+        )
+        market_evidence = Evidence(
+            id="market-1",
+            kind="market_data",
+            title="AAPL 行情快照",
+            url="https://finance.yahoo.com/quote/AAPL",
+            publisher="Yahoo Finance",
+            published_date=date(2026, 7, 28),
+            source_agent="valuation_analyst",
         )
         state = {
             "ticker": "aapl",
@@ -78,9 +87,10 @@ class ReportDeliveryTest(unittest.TestCase):
                 financial_filings=[filing],
             ),
             "valuation": ValuationOutput(
-                narrative="估值正文 [valuation-1]",
+                narrative="估值正文 [market-1] [valuation-1]",
                 evidence=[self._evidence("valuation-1", "估值来源", "市场数据社")],
                 market_inputs=market_inputs,
+                market_evidence=market_evidence,
                 pe_ratio=30.0,
                 pb_ratio=8.0,
                 ps_ratio=10.0,
@@ -148,7 +158,7 @@ class ReportDeliveryTest(unittest.TestCase):
         self.assertIn(
             "## 投资建议\n\n"
             "**投资评级**：买入\n\n"
-            "1. **假设**：估值逻辑成立 [^4]\n"
+            "1. **假设**：估值逻辑成立 [^5]\n"
             "   **证伪**：竞争优势消失 [^1] \n\n"
             "投资建议正文 [^2]",
             delivery.markdown,
@@ -163,13 +173,19 @@ class ReportDeliveryTest(unittest.TestCase):
             "https://www.sec.gov/Archives/edgar/data/320193/annual-report.htm",
             delivery.markdown,
         )
+        self.assertIn(
+            "[^4]: Yahoo Finance｜AAPL 行情快照｜2026-07-28｜"
+            "https://finance.yahoo.com/quote/AAPL",
+            delivery.markdown,
+        )
+        self.assertIn("Yahoo Finance（币种：USD，行情时点：2026-07-28）", delivery.markdown)
         self.assertEqual(
             [item.id for item in delivery.evidence_bundle.evidence],
-            ["industry-1", "valuation-1", "risk-1", "sec-2024"],
+            ["industry-1", "valuation-1", "risk-1", "market-1", "sec-2024"],
         )
         self.assertEqual(
             delivery.evidence_bundle.cited_evidence_ids,
-            ["risk-1", "industry-1", "sec-2024", "valuation-1"],
+            ["risk-1", "industry-1", "sec-2024", "market-1", "valuation-1"],
         )
         sec_evidence = delivery.evidence_bundle.evidence[-1]
         self.assertEqual(
