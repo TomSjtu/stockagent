@@ -13,6 +13,7 @@ from stockagent.agents.state import (
     InvestmentConclusion,
     InvestmentThesis,
     MarketInputs,
+    MarketValuationSummary,
     RiskOutput,
     SynthesisOutput,
     ValuationAgentOutput,
@@ -56,9 +57,14 @@ class AgentStateTest(unittest.TestCase):
         self.assertEqual(fundamentals.financial_filings, [])
         self.assertEqual(valuation.market_inputs, MarketInputs())
         self.assertIsNone(valuation.market_evidence)
+        self.assertIsNone(valuation.market_summary)
         self.assertIsNone(valuation.pe_ratio)
         self.assertIsNone(valuation.pb_ratio)
         self.assertIsNone(valuation.ps_ratio)
+        self.assertEqual(
+            MarketValuationSummary(price=100.0, forward_pe=20.0).forward_pe,
+            20.0,
+        )
         self.assertEqual(
             set(type(synthesis).model_fields),
             {"summary", "investment_conclusion"},

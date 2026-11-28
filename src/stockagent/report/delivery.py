@@ -59,6 +59,7 @@ def deliver_report(
             annual_financials=fundamentals.annual_financials,
             financial_filings=fundamentals.financial_filings,
             market_inputs=valuation.market_inputs,
+            market_valuation_summary=valuation.market_summary,
         )
     )
     evidence = _collect_evidence(industry, fundamentals, valuation, risk)

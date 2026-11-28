@@ -9,7 +9,8 @@ from stockagent.agents.facts import (
     build_fundamentals_facts,
     build_valuation_facts,
 )
-from stockagent.agents.state import Evidence, MarketInputs
+from stockagent.agents.state import Evidence, MarketInputs, MarketValuationSummary
+from stockagent.data.errors import ProviderResponseError
 from stockagent.financials import (
     AnnualFinancialSnapshot,
     AnnualFundamentals,
@@ -21,7 +22,7 @@ from stockagent.financials import (
     SecFilingReference,
 )
 from stockagent.fundamentals.analysis import FundamentalsAnalysis
-from stockagent.market import MarketQuoteSnapshot
+from stockagent.market import ConsensusEstimate, MarketQuoteSnapshot
 
 
 class DeterministicFactsTest(unittest.TestCase):
@@ -184,6 +185,20 @@ class DeterministicFactsTest(unittest.TestCase):
             market_cap=200.0,
             currency="USD",
             as_of=as_of,
+            fifty_two_week_low=30.0,
+            fifty_two_week_high=50.0,
+            forward_pe=18.5,
+        )
+        consensus = ConsensusEstimate(
+            ticker="AAPL",
+            source_url="https://finance.yahoo.com/quote/AAPL",
+            currency="USD",
+            as_of=as_of,
+            forward_pe=18.0,
+            target_mean_price=48.0,
+            target_low_price=38.0,
+            target_high_price=55.0,
+            analyst_count=32,
         )
         analysis = self._single_year_fundamentals_analysis(
             FinancialRecord(
@@ -203,6 +218,10 @@ class DeterministicFactsTest(unittest.TestCase):
                 return_value=quote,
             ) as fetch_quote,
             patch(
+                "stockagent.agents.facts._market_analysis.fetch_consensus_estimates",
+                return_value=consensus,
+            ) as fetch_consensus,
+            patch(
                 "stockagent.agents.facts._analysis.analyze_fundamentals",
                 return_value=analysis,
             ) as analyze,
@@ -210,6 +229,7 @@ class DeterministicFactsTest(unittest.TestCase):
             result = build_valuation_facts("aapl", 3)
 
         fetch_quote.assert_called_once_with("aapl")
+        fetch_consensus.assert_called_once_with("aapl")
         analyze.assert_called_once_with("aapl", 3)
         self.assertEqual(
             result,
@@ -231,11 +251,72 @@ class DeterministicFactsTest(unittest.TestCase):
                     excerpt=None,
                     source_agent="valuation_analyst",
                 ),
+                "market_summary": MarketValuationSummary(
+                    price=40.0,
+                    market_cap=200.0,
+                    currency="USD",
+                    as_of=as_of,
+                    fifty_two_week_low=30.0,
+                    fifty_two_week_high=50.0,
+                    pe_ratio=20.0,
+                    pb_ratio=4.0,
+                    ps_ratio=2.0,
+                    forward_pe=18.0,
+                    target_mean_price=48.0,
+                    target_low_price=38.0,
+                    target_high_price=55.0,
+                    analyst_count=32,
+                    evidence_id="market-1",
+                ),
                 "pe_ratio": 20.0,
                 "pb_ratio": 4.0,
                 "ps_ratio": 2.0,
             },
         )
+
+    def test_valuation_degrades_optional_consensus_failure_without_failing(
+        self,
+    ) -> None:
+        quote = MarketQuoteSnapshot(
+            ticker="AAPL",
+            source_url="https://finance.yahoo.com/quote/AAPL",
+            price=40.0,
+            market_cap=200.0,
+            currency="USD",
+            forward_pe=19.2,
+        )
+        analysis = self._single_year_fundamentals_analysis(
+            FinancialRecord(
+                "AAPL",
+                "Apple Inc.",
+                2024,
+                revenue=100.0,
+                net_income=20.0,
+                eps_diluted=2.0,
+                shareholders_equity=50.0,
+            )
+        )
+
+        with (
+            patch(
+                "stockagent.agents.facts._market_analysis.fetch_market_quote",
+                return_value=quote,
+            ),
+            patch(
+                "stockagent.agents.facts._market_analysis.fetch_consensus_estimates",
+                side_effect=ProviderResponseError("AAPL", "yahoo", "consensus failed"),
+            ),
+            patch(
+                "stockagent.agents.facts._analysis.analyze_fundamentals",
+                return_value=analysis,
+            ),
+        ):
+            result = build_valuation_facts("AAPL", 1)
+
+        self.assertEqual(result["pe_ratio"], 20.0)
+        self.assertEqual(result["market_summary"].forward_pe, 19.2)
+        self.assertIsNone(result["market_summary"].target_mean_price)
+        self.assertIsNone(result["market_summary"].analyst_count)
 
     def test_valuation_preserves_unavailable_metrics(self) -> None:
         quote = MarketQuoteSnapshot(
@@ -254,6 +335,13 @@ class DeterministicFactsTest(unittest.TestCase):
             patch(
                 "stockagent.agents.facts._market_analysis.fetch_market_quote",
                 return_value=quote,
+            ),
+            patch(
+                "stockagent.agents.facts._market_analysis.fetch_consensus_estimates",
+                return_value=ConsensusEstimate(
+                    ticker="AAPL",
+                    source_url="https://finance.yahoo.com/quote/AAPL",
+                ),
             ),
             patch(
                 "stockagent.agents.facts._analysis.analyze_fundamentals",
@@ -307,6 +395,15 @@ class DeterministicFactsTest(unittest.TestCase):
                 return_value=quote,
             ),
             patch(
+                "stockagent.agents.facts._market_analysis.fetch_consensus_estimates",
+                return_value=ConsensusEstimate(
+                    ticker="0700.HK",
+                    source_url="https://finance.yahoo.com/quote/0700.HK",
+                    currency="HKD",
+                    forward_pe=15.5,
+                ),
+            ),
+            patch(
                 "stockagent.agents.facts._analysis.analyze_fundamentals",
                 return_value=analysis,
             ),
@@ -318,6 +415,8 @@ class DeterministicFactsTest(unittest.TestCase):
         self.assertIsNone(result["pe_ratio"])
         self.assertIsNone(result["pb_ratio"])
         self.assertIsNone(result["ps_ratio"])
+        self.assertIsNone(result["market_summary"].pe_ratio)
+        self.assertEqual(result["market_summary"].forward_pe, 15.5)
 
     @staticmethod
     def _single_year_fundamentals_analysis(

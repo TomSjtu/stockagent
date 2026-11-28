@@ -12,6 +12,7 @@ from stockagent.agents.state import (
     InvestmentConclusion,
     InvestmentThesis,
     MarketInputs,
+    MarketValuationSummary,
     RiskOutput,
     SynthesisOutput,
     ValuationOutput,
@@ -213,6 +214,53 @@ class ReportDeliveryTest(unittest.TestCase):
                 "financial_filings",
             },
         )
+
+    def test_deliver_report_renders_market_snapshot_and_cites_market_evidence(
+        self,
+    ) -> None:
+        state = self._complete_state()
+        state["valuation"] = ValuationOutput(
+            narrative="估值正文（未显式写行情标记）",
+            market_inputs=MarketInputs(
+                price=235.5,
+                market_cap=3_550_000_000_000.0,
+                currency="USD",
+                as_of=date(2026, 11, 28),
+                evidence_id="market-1",
+            ),
+            market_evidence=Evidence(
+                id="market-1",
+                kind="market_data",
+                title="AAPL 行情快照",
+                url="https://finance.yahoo.com/quote/AAPL",
+                publisher="Yahoo Finance",
+                published_date=date(2026, 11, 28),
+                source_agent="valuation_analyst",
+            ),
+            market_summary=MarketValuationSummary(
+                price=235.5,
+                market_cap=3_550_000_000_000.0,
+                currency="USD",
+                pe_ratio=33.0,
+                forward_pe=28.4,
+                target_mean_price=255.0,
+                evidence_id="market-1",
+            ),
+            pe_ratio=33.0,
+        )
+
+        delivery = deliver_report(state)
+
+        self.assertIn("## 市场行情与估值快照", delivery.markdown)
+        self.assertIn(
+            "| 当前股价 | 235.50 USD | Yahoo Finance 确定性行情 [^1] |",
+            delivery.markdown,
+        )
+        self.assertIn(
+            "[^1]: Yahoo Finance｜AAPL 行情快照｜2026-11-28｜https://finance.yahoo.com/quote/AAPL",
+            delivery.markdown,
+        )
+        self.assertEqual(delivery.evidence_bundle.cited_evidence_ids, ["market-1"])
 
     def test_deliver_report_rejects_each_missing_required_state_field(self) -> None:
         state = self._complete_state()

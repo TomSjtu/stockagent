@@ -7,6 +7,7 @@ from stockagent.agents.state import (
     InvestmentConclusion,
     InvestmentThesis,
     MarketInputs,
+    MarketValuationSummary,
 )
 from stockagent.financials import AnnualFinancialSnapshot, SecFilingReference
 from stockagent.report.composer import (
@@ -160,7 +161,68 @@ class ReportComposerTest(unittest.TestCase):
             "本地确定性估值比率（PE/PB/PS）基于最新完整财年财务数据与确定性行情输入复算。",
             markdown,
         )
+        self.assertNotIn("## 市场行情与估值快照", markdown)
         self.assertIn("## 免责声明", markdown)
+
+    def test_compose_renders_optional_market_valuation_snapshot_table(self) -> None:
+        markdown = ReportComposer().compose(
+            ReportContent(
+                ticker="aapl",
+                report_date=date(2026, 11, 28),
+                summary="摘要",
+                industry_analysis="行业",
+                fundamentals_analysis="基本面",
+                valuation_analysis="估值",
+                risk_assessment="风险",
+                investment_conclusion=InvestmentConclusion(
+                    rating="持有",
+                    theses=[
+                        InvestmentThesis(
+                            assumption="盈利稳定",
+                            falsifier="利润下滑",
+                        )
+                    ],
+                    commentary="建议",
+                ),
+                annual_financials=[AnnualFinancialSnapshot(fiscal_year=2024)],
+                financial_filings=[],
+                market_valuation_summary=MarketValuationSummary(
+                    price=235.5,
+                    market_cap=3_550_000_000_000.0,
+                    currency="USD",
+                    fifty_two_week_low=164.08,
+                    fifty_two_week_high=250.0,
+                    pe_ratio=33.25,
+                    pb_ratio=None,
+                    ps_ratio=9.1,
+                    forward_pe=28.4,
+                    target_mean_price=255.0,
+                    target_low_price=210.0,
+                    target_high_price=290.0,
+                    analyst_count=38,
+                    evidence_id="market-1",
+                ),
+            )
+        )
+
+        self._assert_section_order(
+            markdown,
+            [
+                "## 基本面分析",
+                "## 市场行情与估值快照",
+                "## 估值分析",
+            ],
+        )
+        self.assertIn("| 当前股价 | 235.50 USD | Yahoo Finance 确定性行情 [market-1] |", markdown)
+        self.assertIn("| 总市值 | 3,550,000.0 百万 USD | Yahoo Finance 确定性行情 [market-1] |", markdown)
+        self.assertIn("| 52 周价格区间 | 164.08 ~ 250.00 USD | Yahoo Finance 行情参考 [market-1] |", markdown)
+        self.assertIn("| 市盈率（PE） | 33.25x | 本地最新完整财年复算 |", markdown)
+        self.assertIn("| 市净率（PB） | — | 本地最新完整财年复算 |", markdown)
+        self.assertIn("| Forward PE | 28.40x | 华尔街一致预期参考（Yahoo Finance） [market-1] |", markdown)
+        self.assertIn(
+            "| 一致目标价 | 255.00（区间 210.00 ~ 290.00） USD（38 位分析师） | 华尔街一致预期参考（Yahoo Finance） [market-1] |",
+            markdown,
+        )
 
     def _assert_section_order(self, markdown: str, sections: list[str]) -> None:
         positions = [markdown.index(section) for section in sections]
