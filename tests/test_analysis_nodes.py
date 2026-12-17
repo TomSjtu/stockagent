@@ -20,7 +20,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import StateGraph
 
 from stockagent.agents.errors import AgentOutputError
-from stockagent.agents.orchestrator import AnalysisGraphSetup
+from stockagent.agents.orchestrator import _NODE_RETRY_POLICY, AnalysisGraphSetup
 from stockagent.agents.state import (
     Evidence,
     FundamentalsAgentOutput,
@@ -34,7 +34,11 @@ from stockagent.agents.state import (
 )
 from stockagent.data.errors import NoDataError
 from stockagent.financials import AnnualFinancialSnapshot
-from tests.factories import make_investment_conclusion, make_synthesis_response
+from tests.factories import (
+    make_agent_result,
+    make_investment_conclusion,
+    make_synthesis_response,
+)
 
 
 class FakeAgent:
@@ -170,31 +174,6 @@ class FakeProgressReporter:
         self.events.append(("model_output", agent, produced_characters))
 
 
-def _valid_agent_result(name: str) -> dict[str, object]:
-    if name == "industry":
-        output = IndustryOutput(narrative="industry", evidence=[])
-    elif name == "fundamentals":
-        output = FundamentalsAgentOutput(
-            narrative="fundamentals",
-            concerns=[],
-        )
-    elif name == "valuation":
-        output = ValuationAgentOutput(
-            narrative="valuation",
-        )
-    elif name == "risk":
-        output = RiskOutput(
-            narrative="risk",
-            overall_rating="低",
-            key_risks=[],
-            evidence=[],
-        )
-    else:
-        raise AssertionError(f"unknown analysis agent: {name}")
-
-    return {"messages": [], "structured_response": output}
-
-
 class _WorkflowHarness:
     _NEXT_NODE = {
         "valuation": "risk",
@@ -290,11 +269,18 @@ class _WorkflowHarness:
     def _prepare_non_target_agents(self, target: str) -> None:
         for name, agent in self._agents.items():
             if name != target and agent.result == {} and agent.values is None:
-                agent.result = _valid_agent_result(name)
+                agent.result = make_agent_result(name)
 
 
 class AnalysisNodesTest(unittest.TestCase):
     def setUp(self) -> None:
+        # 保留真实重试条件和次数，测试不等待退避时间。
+        self.enterContext(
+            patch(
+                "stockagent.agents.orchestrator._NODE_RETRY_POLICY",
+                _NODE_RETRY_POLICY._replace(initial_interval=0.0, jitter=False),
+            )
+        )
         fundamentals_facts = patch(
             "stockagent.agents.orchestrator.build_fundamentals_facts",
             return_value={
@@ -1079,7 +1065,7 @@ class AnalysisNodesTest(unittest.TestCase):
             patch(
                 "stockagent.agents.orchestrator.build_valuation_facts",
                 side_effect=NoDataError("INVALID", "yahoo", "no quote"),
-            ),
+            ) as fetch_facts,
             self.assertRaises(NoDataError),
         ):
             nodes.valuation(
@@ -1095,6 +1081,7 @@ class AnalysisNodesTest(unittest.TestCase):
                 }
             )
 
+        fetch_facts.assert_called_once()
         self.assertIsNone(agents["valuation"].payload)
 
     def test_synthesize_node_returns_summary_and_investment_conclusion(

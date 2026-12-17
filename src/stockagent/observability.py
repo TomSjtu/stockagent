@@ -41,6 +41,8 @@ def setup_logging(
         logging.INFO if level == "debug" else logging.WARNING
     )
     logging.getLogger("edgar").setLevel(logging.WARNING)
+    # LangGraph 的 INFO 重试日志包含完整异常与堆栈，CLI 只显示节点名和尝试次数。
+    logging.getLogger("langgraph.pregel._retry").setLevel(logging.WARNING)
 
 
 def get_logger(name: str) -> logging.Logger:

@@ -17,6 +17,7 @@ class ObservabilityTest(unittest.TestCase):
         logging.getLogger().handlers.clear()
         logging.getLogger("httpx").setLevel(logging.NOTSET)
         logging.getLogger("edgar").setLevel(logging.NOTSET)
+        logging.getLogger("langgraph.pregel._retry").setLevel(logging.NOTSET)
 
     def test_setup_logging_uses_rich_handler_with_second_precision_timestamp(
         self,
@@ -43,12 +44,14 @@ class ObservabilityTest(unittest.TestCase):
         get_logger("stockagent.test").info("业务进度")
         get_logger("httpx").info("HTTP Request")
         get_logger("edgar.core").info("Identity configured")
+        get_logger("langgraph.pregel._retry").info("raw retry exception")
         get_logger("edgar.core").warning("EDGAR warning")
 
         output = stderr.getvalue()
         self.assertIn("业务进度", output)
         self.assertNotIn("HTTP Request", output)
         self.assertNotIn("Identity configured", output)
+        self.assertNotIn("raw retry exception", output)
         self.assertIn("EDGAR warning", output)
 
     def test_debug_logging_shows_httpx_info_but_hides_edgar_info(self) -> None:

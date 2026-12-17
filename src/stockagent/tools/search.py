@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 from typing import Any, Literal
 
 from stockagent.errors import ConfigurationError
+from stockagent.observability import get_logger
 
 
 def web_search(
@@ -50,7 +53,7 @@ def _compact_search_result(result: dict[str, Any]) -> dict[str, Any]:
                 "url": item.get("url"),
                 "content": item.get("content"),
                 "score": item.get("score"),
-                "published_date": item.get("published_date"),
+                "published_date": _normalize_published_date(item.get("published_date")),
             }
         )
 
@@ -59,3 +62,21 @@ def _compact_search_result(result: dict[str, Any]) -> dict[str, Any]:
         "answer": result.get("answer"),
         "results": items,
     }
+
+
+def _normalize_published_date(value: object) -> str | None:
+    """Keep the source's calendar date for ISO 8601 and RFC 2822 timestamps."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return None
+        for parse in (datetime.fromisoformat, parsedate_to_datetime):
+            try:
+                return parse(value).date().isoformat()
+            except (ValueError, OverflowError):
+                continue
+
+    get_logger(__name__).warning("无法解析 Tavily 搜索结果的发布日期，已将日期置空")
+    return None

@@ -11,9 +11,15 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import ToolMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import StateNode
+from langgraph.runtime import get_runtime
+from langgraph.types import RetryPolicy
 from pydantic import BaseModel, ValidationError
 
-from stockagent.agents.errors import AgentOutputError, classify_llm_error
+from stockagent.agents.errors import (
+    AgentOutputError,
+    classify_llm_error,
+    is_retryable_node_error,
+)
 from stockagent.agents.facts import (
     build_fundamentals_facts,
     build_valuation_facts,
@@ -41,7 +47,16 @@ from stockagent.agents.state import (
 from stockagent.agents.valuation_agent import build_valuation_agent
 from stockagent.config import LLMConfig
 from stockagent.errors import StockAgentError
+from stockagent.observability import get_logger
 from stockagent.report.delivery import GeneratedReport, deliver_report
+
+_NODE_RETRY_POLICY = RetryPolicy(
+    max_attempts=3,
+    initial_interval=1.0,
+    backoff_factor=2.0,
+    jitter=True,
+    retry_on=is_retryable_node_error,
+)
 
 
 @dataclass(frozen=True)
@@ -74,11 +89,13 @@ ProgressResultT = TypeVar("ProgressResultT")
 def _build_analysis_workflow(nodes: AnalysisNodes) -> StateGraph:
     """Register the fixed analysis topology without compiling the workflow."""
     workflow = StateGraph(AnalysisState)
-    workflow.add_node("industry", nodes.industry)
-    workflow.add_node("fundamentals", nodes.fundamentals)
-    workflow.add_node("valuation", nodes.valuation)
-    workflow.add_node("risk", nodes.risk)
-    workflow.add_node("synthesize", nodes.synthesize)
+    workflow.add_node("industry", nodes.industry, retry_policy=_NODE_RETRY_POLICY)
+    workflow.add_node(
+        "fundamentals", nodes.fundamentals, retry_policy=_NODE_RETRY_POLICY
+    )
+    workflow.add_node("valuation", nodes.valuation, retry_policy=_NODE_RETRY_POLICY)
+    workflow.add_node("risk", nodes.risk, retry_policy=_NODE_RETRY_POLICY)
+    workflow.add_node("synthesize", nodes.synthesize, retry_policy=_NODE_RETRY_POLICY)
 
     # 从 START 并行运行行业和基本面节点，再依次写入估值、风险和汇总叙事
     workflow.add_edge(START, "industry")
@@ -307,7 +324,13 @@ def _build_structured_model_stream(structured_model: Any) -> Any:
                 ),
                 category=UserWarning,
             )
-            response = structured_model.invoke(state["payload"])
+            try:
+                response = structured_model.invoke(state["payload"])
+            except ValidationError as exc:
+                # 模型可能在返回之前就校验汇总结果；重试只由外层 synthesize 节点负责。
+                raise AgentOutputError(
+                    "synthesize returned an invalid structured response"
+                ) from exc
         return {"response": response}
 
     graph = StateGraph(_StructuredModelState)
@@ -420,6 +443,14 @@ def _run_with_progress(
     operation: Callable[[], ProgressResultT],
 ) -> ProgressResultT:
     """Run one complete node operation between progress lifecycle events."""
+    info = get_runtime().execution_info
+    if info is not None and info.node_attempt > 1:
+        get_logger(__name__).warning(
+            "重试 %s（第 %d/%d 次尝试）",
+            agent_name,
+            info.node_attempt,
+            _NODE_RETRY_POLICY.max_attempts,
+        )
     progress_reporter.agent_started(agent_name)
     started_at = perf_counter()
     result = operation()

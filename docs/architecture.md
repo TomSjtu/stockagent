@@ -98,7 +98,7 @@ StockAgent 是一个面向美股的命令行研究报告生成器。一次运行
 9. 基本面和估值 Agent 保留确定性工具供各自叙事使用：基本面工具通过 `fundamentals/analysis.py` 读取 EDGAR 数据并适配为兼容 JSON；估值工具通过 `market/analysis.py` 读取缓存的 Yahoo Finance `MarketQuoteSnapshot`，且 `compute_valuation_metrics` 默认直接使用该确定性行情快照计算本地 FY 估值。EDGAR Provider 为匹配的年度记录附加可空 `SecFilingReference`，缺失 filing 元数据只记录 warning，不阻断财务记录。
 10. 基本面节点从最后一份完整状态快照校验 `FundamentalsAgentOutput` 后，由编排层用 State 中的 `ticker`、`years` 直接调用 `build_fundamentals_facts()`；估值节点在调用 `valuation_agent` 前先调用 `build_valuation_facts(ticker, years)` 预取并缓存确定性行情与估值事实（标的在 Yahoo 无数据时提前 fail-fast），再流式调用 `valuation_agent` 校验 `ValuationAgentOutput`，最后将 LLM output 与确定性投影合并构造成完整 State 模型。工具返回文本和原始 JSON 均不进入 `AnalysisState`。
 11. 工具失败的 `updates` 会立即产生可见的失败事件，但不会中断流；流结束后，编排层仍按原有语义扫描完整状态快照中的 LangChain messages，并以同一错误类型阻止无效输出进入下游。
-12. 风险节点消费前三项 typed output；汇总节点消费四项 output，只调用一次结构化模型生成 `SynthesisOutput` 中的摘要与投资结论，并以同样的消息增量机制上报生成进度。投资结论包含五档评级、至少一组假设/证伪和解释正文；完整报告排版、证据聚合和引用渲染都不在该节点内发生。
+12. 风险节点消费前三项 typed output；汇总节点消费四项 output，每次尝试调用一次结构化模型生成 `SynthesisOutput` 中的摘要与投资结论，并以同样的消息增量机制上报生成进度。投资结论包含五档评级、至少一组假设/证伪和解释正文；完整报告排版、证据聚合和引用渲染都不在该节点内发生。
 13. Graph 返回最终 `AnalysisState` 后，`run_stock_analysis_agent()` 在图外调用一次 `report.delivery.deliver_report()`。交付 module 解包四个分析 output 与 `SynthesisOutput`，以 `ReportComposer` 编排完整 Markdown（并在「数据口径」章节披露 Yahoo Finance 行情来源、币种与 `as_of`），只聚合一次网页 Evidence、确定性行情 Evidence（`market-1`）与年度 filing Evidence，再用同一清单渲染引用并构造唯一的 `EvidenceBundle`。引用 ID 直接来自这次渲染，因此“正文脚注 ⊆ 审计证据”由单次构造保证，不依赖两处代码重复算出相同结果。
 14. `run_stock_analysis_agent()` 返回匹配的 Markdown 与 `EvidenceBundle`。应用层调用 `write_report_artifacts()`，写入 `TICKER-YYYY-MM-DD.md` 和 `TICKER-YYYY-MM-DD.sources.json`。
 
@@ -157,7 +157,9 @@ build_valuation_facts(ticker, years) -> _ValuationFacts
 | `risk` | 风险节点 | 汇总、报告交付层 | `RiskOutput`，含已选网页 `evidence` |
 | `synthesis` | 汇总节点 | 图外的报告交付层 | `SynthesisOutput`，含 `summary` 与 `investment_conclusion`；后者包含五档 `rating`、成对 `theses` 和 `commentary` |
 
-所有结构化 Agent 都配置 `ToolStrategy(OutputType, handle_errors=False)`。流式解析器发现失败状态的 `ToolMessage` 时会立即上报失败事件，但不会提前中断 Agent；流结束后，orchestrator 在接受 output 前检查最后一份完整状态快照中的局部 messages。任何工具错误、缺失 `structured_response` 或 LLM 侧 Pydantic 校验失败都会抛出 `AgentOutputError`。随后，基本面和估值节点调用 facts interface，并由完整 State 模型的构造执行最终字段校验；取数层或估值计算失败同样会在无效数据进入 State 前终止 Graph。未知基础设施异常则分类为 `LLMTimeoutError` 或 `LLMResponseError`。
+四个分析 Agent 保持 `ToolStrategy(OutputType, handle_errors=False)`。流式解析器发现失败状态的 `ToolMessage` 时立即上报失败事件，流结束后再检查最后一份完整状态快照中的局部 messages。工具错误、缺失 `structured_response` 或输出校验失败会阻止当前尝试写入 State。
+
+`_build_analysis_workflow()` 为五个父图节点注册同一个 LangGraph `RetryPolicy`，由 `agents/errors.py` 的 `is_retryable_node_error()` 判断异常。临时网络错误、限流、HTTP 408/429/5xx、工具错误状态和结构化输出错误允许重试两次，使用指数退避和随机抖动。仅重跑失败节点，汇总内部的 `generate` 不叠加节点重试。配置错误、无数据、缺失财年等直接终止。重试耗尽后沿用原有异常传播路径，图外交付和文件写入不参与重试。
 
 ### 3.5 外部边界与缓存
 
@@ -286,7 +288,7 @@ build_valuation_facts(ticker, years) -> _ValuationFacts
 | 路径 | 覆盖职责 |
 | --- | --- |
 | `tests/__init__.py` | 根测试包标记，使共享测试工厂在标准 pytest 入口下可导入。 |
-| `tests/factories.py` | 为跨 seam 测试提供合法的结构化投资结论及汇总响应工厂，避免重复维护同一对象形状。 |
+| `tests/factories.py` | 为测试提供四个分析 Agent 的合法返回值、结构化投资结论及汇总响应。 |
 | `tests/test_cli.py` | 参数默认值、输出目录/日志级别、非法年份、入口错误处理、stdout 行为和覆盖完整工作流的单一实时上报器。 |
 | `tests/test_app.py` | 应用层连接配置、进度上报器、Agent 和报告写入器。 |
 | `tests/test_config.py` | 必需环境变量、默认模型、可选 EDGAR identity 与应用配置组装。 |
@@ -303,6 +305,7 @@ build_valuation_facts(ticker, years) -> _ValuationFacts
 | `tests/test_analysis_nodes.py` | setup 的五节点装配与未编译 workflow 契约、共享 reporter、真实形状流事件到进度上报的转换、最后一份状态快照取值、工具失败语义、模型增量与心跳，以及 facts interface、节点 State 更新和汇总提示词。 |
 | `tests/test_agent_progress.py` | Rich 实时区域的完成/失败日志、异常清理、并发刷新锁和非终端降级。 |
 | `tests/test_agent_errors.py` | Agent 错误类型、模型 provider 校验、Graph 异常分类和 OpenAI client 配置。 |
+| `tests/test_retry.py` | 默认退避参数、异常分类、五个节点独立重试、重试耗尽后的下游阻断和报告交付检查。 |
 | `tests/test_orchestrator_logging.py` | 公开 Agent runner 的 Graph 构建、初始 State、最终报告和 SEC evidence bundle 校验。 |
 | `tests/data/__init__.py` | `tests.data` 测试包标记。 |
 | `tests/data/providers/__init__.py` | `tests.data.providers` 测试包标记。 |
